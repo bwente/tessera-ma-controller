@@ -179,6 +179,33 @@ inline int step_volume(int volume, int direction, int step) {
   return v < 0 ? 0 : (v > 100 ? 100 : v);
 }
 
+// ---- the cover of a new track ----
+
+// Tessera knows a plugin tile's picture by its places and their addresses. `cover:<entity>` is the same address from one
+// track to the next, so the screen would go on showing the cover it has. Each new track therefore gets the place a few
+// pixels smaller than the last (an inset of 0 to 3 px in width and in height): another key, so the screen asks for the
+// cover of now.
+inline uint32_t track_mark(const Player &p) {
+  uint32_t h = 2166136261u;
+  auto mix = [&h](const char *s) {
+    for (; *s; ++s) h = (h ^ static_cast<uint8_t>(*s)) * 16777619u;
+    h = (h ^ 0x1f) * 16777619u;
+  };
+  mix(p.entity);
+  mix(p.title);
+  mix(p.artist);
+  const uint32_t d = static_cast<uint32_t>(p.duration);
+  for (int i = 0; i < 4; ++i) h = (h ^ ((d >> (8 * i)) & 0xff)) * 16777619u;
+  return h ? h : 1;  // 0 is "no track yet"
+}
+constexpr uint8_t INSETS = 16;
+// The inset of a new track: never the last one's, so two tracks in a row never share a key.
+inline uint8_t next_inset(uint8_t last, uint32_t mark) {
+  return static_cast<uint8_t>((last + 1 + mark % (INSETS - 1)) % INSETS);
+}
+inline int inset_w(uint8_t inset) { return inset & 3; }
+inline int inset_h(uint8_t inset) { return inset >> 2; }
+
 // ---- playlists ----
 
 // Icons a playlist may take, by name (Tessera's set: screen_manager/app/tile_icons.py). An unknown name is the

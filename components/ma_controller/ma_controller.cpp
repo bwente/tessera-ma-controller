@@ -200,6 +200,23 @@ class ControllerTile : public tessera::Tile {
   enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, KEYS };
 
   int slack() const { return ui::px(4); }
+
+  // A new track: the cover's place (and its ground) a few pixels smaller than the last track's, so the screen asks for
+  // this track's cover (logic.h, track_mark).
+  void inset_for(const Player &p) {
+    const uint32_t mark = track_mark(p);
+    if (mark == track_mark_) return;
+    track_mark_ = mark;
+    inset_ = next_inset(inset_, mark);
+    const int w = std::max(1, art_side_ - inset_w(inset_)), h = std::max(1, art_side_ - inset_h(inset_));
+    const int x = art_x_ + inset_w(inset_) / 2, y = art_y_ + inset_h(inset_) / 2;
+    for (lv_obj_t *o : {art_ground_, art_}) {
+      if (!o) continue;
+      lv_obj_set_size(o, w, h);
+      lv_obj_set_pos(o, x, y);
+    }
+    if (art_icon_) lv_obj_set_pos(art_icon_, 0, (h - ui::line_height(Font::ICON)) / 2);
+  }
   const char *selected_entity() const { return selected_ >= 0 ? roster_.players[selected_].entity : ""; }
 
   void layout(lv_obj_t *parent) {
@@ -221,6 +238,7 @@ class ControllerTile : public tessera::Tile {
     // The cover (or the speaker's icon where there is none, and on a board without pictures).
     const int side = std::max(0, tall ? std::min(info_h, W * 38 / 100) : std::min(H, W * 30 / 100));
     art_x_ = 0, art_y_ = tall ? (info_h - side) / 2 : (H - side) / 2, art_side_ = side;
+    track_mark_ = 0;  // a place made anew: the next paint sets its inset again
     art_ground_ = ui::block(parent, theme::TRACK);
     lv_obj_set_size(art_ground_, side, side);
     lv_obj_set_pos(art_ground_, art_x_, art_y_);
@@ -538,6 +556,7 @@ class ControllerTile : public tessera::Tile {
 
     // The cover: only of the tile's own player (the app paints a plugin's place only with its own entity's cover).
     const bool cover = art_ && media && selected_ == own_ && own_ >= 0;
+    if (cover) inset_for(*p);
     if (art_) ui::set_picture(art_, cover ? std::string("cover:") + p->entity : std::string(""), tessera::Fit::COVER);
     show(art_icon_, !(cover && art_shown_));
     ui::set_text(art_icon_, ui::icon(icon));
@@ -606,6 +625,8 @@ class ControllerTile : public tessera::Tile {
   char notice_[NAME_LEN * 2] = "";
   uint32_t notice_until_ = 0, now_ = 0, down_since_ = 0;
   bool art_shown_ = false, too_large_ = false;
+  uint32_t track_mark_ = 0;  // the track whose cover the place shows (track_mark), 0 for none yet
+  uint8_t inset_ = 0;
   int art_x_ = 0, art_y_ = 0, art_side_ = 0, bar_x_ = 0, bar_w_ = 0, fill_w_ = -1;
   lv_obj_t *art_ground_ = nullptr, *art_ = nullptr, *art_icon_ = nullptr, *title_ = nullptr, *line_ = nullptr,
            *time_ = nullptr, *bar_ = nullptr, *fill_ = nullptr;

@@ -238,6 +238,33 @@ static void test_pending_start() {
   CHECK(check_pending(w, &q, 101) == Outcome::FAILED);
 }
 
+// A new track gets another cover key; the same track (time moving on, a pause) keeps its own.
+static void test_new_track_cover() {
+  Player p;
+  copy(p.entity, sizeof(p.entity), "media_player.living_room");
+  copy(p.title, sizeof(p.title), "Song A");
+  copy(p.artist, sizeof(p.artist), "Artist");
+  p.duration = 200;
+  const uint32_t a = track_mark(p);
+  CHECK(a != 0);
+  p.position = 50;
+  p.position_at = 1234;
+  p.state = State::PAUSED;
+  CHECK(track_mark(p) == a);
+  copy(p.title, sizeof(p.title), "Song B");
+  const uint32_t b = track_mark(p);
+  CHECK(b != a);
+  bool always_other = true, in_range = true;
+  for (uint8_t last = 0; last < INSETS; ++last)
+    for (uint32_t m = 0; m < 1000; ++m) {
+      const uint8_t n = next_inset(last, m * 2654435761u);
+      always_other = always_other && n != last;
+      in_range = in_range && n < INSETS && inset_w(n) <= 3 && inset_h(n) <= 3;
+    }
+  CHECK(always_other);
+  CHECK(in_range);
+}
+
 int main() {
   test_player_filtering();
   test_missing_player_gets_no_commands();
@@ -245,6 +272,7 @@ int main() {
   test_external_changes_and_time();
   test_restart_recovery();
   test_pending_start();
+  test_new_track_cover();
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }
