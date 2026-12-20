@@ -253,8 +253,9 @@ class ControllerTile : public tessera::Tile {
     lv_obj_set_style_text_align(art_icon_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(art_icon_, 0, (side - ui::line_height(Font::ICON)) / 2);
 
+    // The words keep a wider gap from the cover than the keys keep from each other.
+    const int tx = side + std::max(2 * gap, ui::mm(3));
     // The keys: a row under everything on a tall tile, at the right on a short one.
-    const int tx = side + gap;
     int tw = W - tx;
     if (tall) {
       // Shuffle, previous, play, next and the volume where six keys of 9 mm fit; else without shuffle; else three.
