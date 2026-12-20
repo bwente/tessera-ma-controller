@@ -91,6 +91,13 @@ playlists, place **Music Assistant playlist** tiles.
   available player and has no players or playlists card.
 - Uses nothing outside your home: no internet service.
 
+## Boards tried
+
+- On Tessera's screen bench (`tools/preview.py --strict`, no warnings): the CYD (320x240, no pictures), the Guition
+  4-inch (480x480), the Waveshare 4.3-inch in portrait and the 10-inch JC8012P4A1. The tile lays itself out from its
+  size, so it fills its place on each of them, small or large.
+- On a real screen with Home Assistant and Music Assistant: tried by the maintainer, playback, keys, covers and playlists.
+
 ## Development
 
 The selection, status and playlist logic is in `components/ma_controller/logic.h`, with tests that need only `g++`:
