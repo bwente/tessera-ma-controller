@@ -8,8 +8,18 @@ tiles:
     options:
       player_2: media_player.kitchen
       player_3: media_player.office
-      playlists: ["Focus | library://playlist/1 | heart", "Relax | library://playlist/2 | night",
-                  "Party | library://playlist/4 | party", "Radio | library://radio/5 | radio"]
+      playlist_1_label: Focus
+      playlist_1_uri: "library://playlist/1"
+      playlist_1_icon: heart
+      playlist_2_label: Relax
+      playlist_2_uri: "library://playlist/2"
+      playlist_2_icon: night
+      playlist_3_label: Party
+      playlist_3_uri: "library://playlist/4"
+      playlist_3_icon: party
+      playlist_4_label: Radio
+      playlist_4_uri: "library://radio/5"
+      playlist_4_icon: radio
     sizes: [full, 4x3, 3x2]
   - tile: controller
     name: Kitchen
@@ -44,6 +54,7 @@ states:
       is_volume_muted: false
       supported_features: 4127295
       mass_player_type: player
+      shuffle: true
   media_player.kitchen:
     state: paused
     attributes:

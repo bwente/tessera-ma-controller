@@ -36,7 +36,7 @@
   },
   "app": {
     "name": "Music Assistant controller",
-    "summary": "Control your Music Assistant players: now playing, big keys, a choice of speakers and one-tap playlists.",
+    "summary": "Your Music Assistant players: now playing, big keys, shuffle, a choice of speakers and one-tap playlists.",
     "controller_name": "Music Assistant player",
     "controller_example": "Now playing, with previous, play, next and the volume",
     "group_players": "More players",
@@ -46,8 +46,6 @@
     "player_5": "Player 5",
     "player_6": "Player 6",
     "extra_player_hint": "With more than one player the tile shows a selector of the ones that are available.",
-    "playlists": "Playlists",
-    "playlists_hint": "One per line: Label | Music Assistant URI | icon, such as Focus | library://playlist/1 | heart.",
     "volume_step": "Volume step",
     "volume_step_hint": "How much one tap on a volume key changes the volume.",
     "playlist_name": "Music Assistant playlist",
@@ -72,6 +70,10 @@
     "player": "Player",
     "player_hint": "Leave empty to play on the player last chosen on a Music Assistant player tile of this screen.",
     "players_card": "Players",
-    "playlists_card": "Playlists"
+    "playlists_card": "Playlists",
+    "group_playlist_1": "Playlist 1",
+    "group_playlist_2": "Playlist 2",
+    "group_playlist_3": "Playlist 3",
+    "group_playlist_4": "Playlist 4"
   }
 }

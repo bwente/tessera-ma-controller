@@ -9,7 +9,7 @@
 namespace esphome::ma_controller::logic {
 
 constexpr int MAX_PLAYERS = 6;        // the tile's own player and five more (options player_2 .. player_6)
-constexpr int MAX_PLAYLISTS = 8;      // the option `playlists` keeps at most this many lines
+constexpr int MAX_PLAYLISTS = 4;      // the controller's playlist slots (options playlist_1_* .. playlist_4_*)
 constexpr int ENTITY_LEN = 96, NAME_LEN = 48, TEXT_LEN = 96, URI_LEN = 96, LABEL_LEN = 40;
 // All chosen players unavailable for less than this: Music Assistant (or Home Assistant's link to it) is coming back.
 constexpr uint32_t RECONNECT_GRACE_S = 90;
@@ -19,7 +19,8 @@ constexpr uint32_t START_TIMEOUT_S = 15;
 constexpr uint32_t NOTICE_S = 6;
 
 // Home Assistant's MediaPlayerEntityFeature bits the keys need.
-constexpr uint32_t F_PAUSE = 1, F_VOLUME_SET = 4, F_PREVIOUS = 16, F_NEXT = 32, F_VOLUME_STEP = 1024, F_PLAY = 16384;
+constexpr uint32_t F_PAUSE = 1, F_VOLUME_SET = 4, F_PREVIOUS = 16, F_NEXT = 32, F_VOLUME_STEP = 1024, F_PLAY = 16384,
+                   F_SHUFFLE = 32768;
 
 enum class State : uint8_t { MISSING, UNAVAILABLE, UNKNOWN, OFF, IDLE, PAUSED, PLAYING, BUFFERING };
 
@@ -54,6 +55,7 @@ struct Player {
   uint32_t position_at = 0;    // epoch of `position`
   int volume = -1;             // percent, -1 unknown
   bool muted = false;
+  bool shuffle = false;        // Music Assistant's queue plays in shuffled order
   bool music_assistant = false;  // the entity has Music Assistant's attribute mass_player_type
 };
 

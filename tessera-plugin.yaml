@@ -23,7 +23,7 @@ permissions:
   # playlist go as actions. Nothing else, and no host on the internet.
   home_assistant_actions: [media_player.media_play_pause, media_player.media_previous_track,
                            media_player.media_next_track, media_player.volume_set, media_player.volume_mute,
-                           music_assistant.play_media]
+                           media_player.shuffle_set, music_assistant.play_media]
 
 tiles:
   # The controller: the tile's own player and up to five more a person may switch between.
@@ -31,7 +31,7 @@ tiles:
     name: controller_name
     icon: speaker
     sizes: { min: 2x1, max: 4x3, full: true }
-    # About 35 LVGL objects (the cover, the words, the bar, five keys, the selector, a row of playlists) and the
+    # About 38 LVGL objects (the cover, the words, the bar, six keys, the selector, a row of playlists) and the
     # players, playlists and keys the tile keeps.
     memory: 6000
     # The cover of the tile's own player (cover:<entity>, plugin API 0.17).
@@ -39,17 +39,32 @@ tiles:
     example: controller_example
     domains: [media_player]
     attributes: [media_title, media_artist, media_album_name, media_duration, media_position,
-                 media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type]
+                 media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle]
     preview:
       title: "{media_title}"
       badge: "{name}"
     options:
-      - { id: player_2, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type], group: group_players, label: player_2, hint: extra_player_hint }
-      - { id: player_3, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type], group: group_players, label: player_3 }
-      - { id: player_4, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type], group: group_players, label: player_4 }
-      - { id: player_5, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type], group: group_players, label: player_5 }
-      - { id: player_6, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type], group: group_players, label: player_6 }
-      - { id: playlists, kind: text, multiple: 8, label: playlists, hint: playlists_hint }
+      - { id: player_2, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle], group: group_players, label: player_2, hint: extra_player_hint }
+      - { id: player_3, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle], group: group_players, label: player_3 }
+      - { id: player_4, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle], group: group_players, label: player_4 }
+      - { id: player_5, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle], group: group_players, label: player_5 }
+      - { id: player_6, kind: entity, domains: [media_player], attributes: [media_title, media_artist, media_album_name, media_duration, media_position, media_position_updated_at, volume_level, is_volume_muted, supported_features, mass_player_type, shuffle], group: group_players, label: player_6 }
+      - { id: playlist_1_label, kind: text, group: group_playlist_1, label: label, hint: label_hint }
+      - { id: playlist_1_uri, kind: text, group: group_playlist_1, label: uri, hint: uri_hint }
+      - { id: playlist_1_icon, kind: choice, group: group_playlist_1, label: icon, default: playlist,
+          choices: [{ value: playlist, label: icon_playlist }, { value: album, label: icon_album }, { value: artist, label: icon_artist }, { value: radio, label: icon_radio }, { value: podcast, label: icon_podcast }, { value: music, label: icon_music }, { value: heart, label: icon_heart }, { value: star, label: icon_star }, { value: headphones, label: icon_headphones }, { value: party, label: icon_party }, { value: night, label: icon_night }, { value: run, label: icon_run }] }
+      - { id: playlist_2_label, kind: text, group: group_playlist_2, label: label, hint: label_hint }
+      - { id: playlist_2_uri, kind: text, group: group_playlist_2, label: uri, hint: uri_hint }
+      - { id: playlist_2_icon, kind: choice, group: group_playlist_2, label: icon, default: playlist,
+          choices: [{ value: playlist, label: icon_playlist }, { value: album, label: icon_album }, { value: artist, label: icon_artist }, { value: radio, label: icon_radio }, { value: podcast, label: icon_podcast }, { value: music, label: icon_music }, { value: heart, label: icon_heart }, { value: star, label: icon_star }, { value: headphones, label: icon_headphones }, { value: party, label: icon_party }, { value: night, label: icon_night }, { value: run, label: icon_run }] }
+      - { id: playlist_3_label, kind: text, group: group_playlist_3, label: label, hint: label_hint }
+      - { id: playlist_3_uri, kind: text, group: group_playlist_3, label: uri, hint: uri_hint }
+      - { id: playlist_3_icon, kind: choice, group: group_playlist_3, label: icon, default: playlist,
+          choices: [{ value: playlist, label: icon_playlist }, { value: album, label: icon_album }, { value: artist, label: icon_artist }, { value: radio, label: icon_radio }, { value: podcast, label: icon_podcast }, { value: music, label: icon_music }, { value: heart, label: icon_heart }, { value: star, label: icon_star }, { value: headphones, label: icon_headphones }, { value: party, label: icon_party }, { value: night, label: icon_night }, { value: run, label: icon_run }] }
+      - { id: playlist_4_label, kind: text, group: group_playlist_4, label: label, hint: label_hint }
+      - { id: playlist_4_uri, kind: text, group: group_playlist_4, label: uri, hint: uri_hint }
+      - { id: playlist_4_icon, kind: choice, group: group_playlist_4, label: icon, default: playlist,
+          choices: [{ value: playlist, label: icon_playlist }, { value: album, label: icon_album }, { value: artist, label: icon_artist }, { value: radio, label: icon_radio }, { value: podcast, label: icon_podcast }, { value: music, label: icon_music }, { value: heart, label: icon_heart }, { value: star, label: icon_star }, { value: headphones, label: icon_headphones }, { value: party, label: icon_party }, { value: night, label: icon_night }, { value: run, label: icon_run }] }
       - { id: volume_step, kind: number, min: 1, max: 20, step: 1, unit: "%", default: 5, label: volume_step, hint: volume_step_hint }
 
   # One playlist, album, artist or radio station, started with one tap.

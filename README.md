@@ -21,7 +21,8 @@ a MagicMirror module, and behaves the same way where Tessera allows it.
 4. In **Layout**, place the **Music Assistant player** tile from the library's Plugins group, at 3x2 or larger for
    the full set of keys.
 5. In the inspector, choose its player. Under **More players**, add up to five more to switch between.
-6. Optional: under **Playlists**, add one line per playlist, as `Label | URI | icon` (below).
+6. Optional: under **Playlist 1** to **Playlist 4**, give each playlist a label, its Music Assistant URI and an icon
+   from the list (below).
 7. Optional: place **Music Assistant playlist** tiles for the playlists you start most, each with a label, a URI and
    an icon, and a player of its own or none.
 
@@ -34,22 +35,27 @@ A controller tile with three players and four playlists, in the inspector:
 | Entity | `media_player.living_room` |
 | Player 2 | `media_player.kitchen` |
 | Player 3 | `media_player.office` |
-| Playlists | `Focus \| library://playlist/1 \| heart`<br>`Relax \| library://playlist/2 \| night`<br>`Party \| library://playlist/4 \| party`<br>`Radio \| library://radio/5 \| radio` |
+| Playlist 1 | Label `Focus`, URI `library://playlist/1`, icon Heart |
+| Playlist 2 | Label `Relax`, URI `library://playlist/2`, icon Night |
+| Playlist 3 | Label `Party`, URI `library://playlist/4`, icon Party |
+| Playlist 4 | Label `Radio`, URI `library://radio/5`, icon Radio |
 | Volume step | `5` |
 
 The entities and playlist numbers are examples: use your own. To find a URI, open the item in Music Assistant and use
-its menu (Copy URI), or read it from the address bar of Music Assistant's web app. Icons:
-`playlist`, `album`, `artist`, `radio`, `podcast`, `music`, `heart`, `star`, `headphones`, `party`, `night`, `run`.
-A line is at most 64 characters.
+its menu (Copy URI), or read it from the address bar of Music Assistant's web app. The icon is a list to pick from:
+Playlist, Album, Artist, Radio, Podcast, Music, Heart, Star, Headphones, Party, Night and Running. For more than four
+playlists, place **Music Assistant playlist** tiles.
 
 ## How it works
 
 - **Connection.** Tessera's app keeps the authenticated link to Home Assistant; the screen gets the players' states
   from it and sends actions back. Home Assistant's Music Assistant integration keeps its own link to Music Assistant
   and reconnects by itself. So there is no WebSocket, token or proxy to set up in this plugin.
-- **Keys.** Play and pause go as `media_player.media_play_pause`, the volume as `media_player.volume_set` (a muted
+- **Keys.** Shuffle goes as `media_player.shuffle_set`: it is Music Assistant's queue setting, so it applies to
+  whatever plays on that player, a playlist started here too, and the key lights while it is on. Play and pause go as
+  `media_player.media_play_pause`, the volume as `media_player.volume_set` (a muted
   player is unmuted first), previous and next as `media_player.media_previous_track` and `media_next_track`. Play,
-  pause and the volume show at once, and Tessera puts the old value back if Home Assistant refuses. Keys a player does
+  pause, shuffle and the volume show at once, and Tessera puts the old value back if Home Assistant refuses. Keys a player does
   not support are faded.
 - **Playlists.** `music_assistant.play_media` on the chosen player, with the URI as `media_id`, the type read from the
   URI (`library://playlist/1` is a playlist), and `enqueue: replace`.
@@ -78,6 +84,8 @@ A line is at most 64 characters.
 
 ## Good to know
 
+- The shuffle key shows where six keys of 9 mm fit side by side (a 3x2 tile on most screens, the whole page on the
+  CYD).
 - On a 2x1 tile there is room for play only (or previous, play and next on a wide one); the volume keys and the
   playlist row need a taller tile. A tap on the words opens the players or the playlists.
 - If Tessera's link to Home Assistant drops, the screen shows that itself; the tile keeps the last state until it is

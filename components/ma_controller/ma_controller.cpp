@@ -14,7 +14,7 @@ using namespace logic;
 // Icons of Tessera's set (screen_manager/app/tile_icons.py).
 constexpr uint32_t ICON_PLAY = 0xF040A, ICON_PAUSE = 0xF03E4, ICON_NEXT = 0xF04AD, ICON_PREVIOUS = 0xF04AE,
                    ICON_VOLUME_UP = 0xF075D, ICON_VOLUME_DOWN = 0xF075E, ICON_MUTED = 0xF0581, ICON_SPEAKER = 0xF04C3,
-                   ICON_ALERT = 0xF05D6, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425, ICON_MUSIC = 0xF075A;
+                   ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425, ICON_MUSIC = 0xF075A;
 
 // The option ids of the players beside the tile's own, in order (the manifest's options player_2 .. player_6).
 constexpr const char *EXTRA_OPTIONS[MAX_PLAYERS - 1] = {"player_2", "player_3", "player_4", "player_5", "player_6"};
@@ -36,6 +36,7 @@ void read_player(JsonObjectConst e, Player &p) {
   p.position_at = a["media_position_updated_at"] | 0u;   // a moment named ..._at comes as seconds since 1970
   p.volume = a["volume_level"].is<float>() ? static_cast<int>(a["volume_level"].as<float>() * 100.0f + 0.5f) : -1;
   p.muted = a["is_volume_muted"] | false;
+  p.shuffle = a["shuffle"] | false;
   p.music_assistant = !a["mass_player_type"].isNull();
 }
 
@@ -102,11 +103,15 @@ class ControllerTile : public tessera::Tile {
     roster_.add(c.entity ? c.entity : "");
     for (int i = 0; i < MAX_PLAYERS - 1; ++i) option_slot_[i] = roster_.add(c.options[EXTRA_OPTIONS[i]] | "");
     own_ = c.entity && *c.entity ? 0 : -1;
-    // The playlists: lines of "Label | uri | icon".
+    // The playlists: slots 1 to 4, each a label, a URI and an icon; a slot without a URI is left out.
     playlist_count_ = 0;
-    for (JsonVariantConst line : c.options["playlists"].as<JsonArrayConst>()) {
-      if (playlist_count_ >= MAX_PLAYLISTS) break;
-      if (parse_playlist(line | "", playlists_[playlist_count_])) ++playlist_count_;
+    for (int i = 1; i <= MAX_PLAYLISTS; ++i) {
+      char key[24], line[200];
+      std::snprintf(key, sizeof(key), "playlist_%d_", i);
+      const std::string k(key);
+      std::snprintf(line, sizeof(line), "%s | %s | %s", c.options[k + "label"] | "", c.options[k + "uri"] | "",
+                    c.options[k + "icon"] | "playlist");
+      if (parse_playlist(line, playlists_[playlist_count_])) ++playlist_count_;
     }
     if (shelf_) {
       shelf_->roster = roster_;
@@ -192,7 +197,7 @@ class ControllerTile : public tessera::Tile {
   }
 
  private:
-  enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, KEYS };
+  enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, KEYS };
 
   int slack() const { return ui::px(4); }
   const char *selected_entity() const { return selected_ >= 0 ? roster_.players[selected_].entity : ""; }
@@ -234,10 +239,11 @@ class ControllerTile : public tessera::Tile {
     const int tx = side + gap;
     int tw = W - tx;
     if (tall) {
-      const int five = (W - 4 * gap) / 5;
-      const bool volume = five >= ui::mm(9);
-      const int n = volume ? 5 : 3, kw = (W - (n - 1) * gap) / n;
-      const KeyId order[5] = {PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP};
+      // Shuffle, previous, play, next and the volume where six keys of 9 mm fit; else without shuffle; else three.
+      const bool six = (W - 5 * gap) / 6 >= ui::mm(9), five = (W - 4 * gap) / 5 >= ui::mm(9);
+      const int n = six ? 6 : (five ? 5 : 3), kw = (W - (n - 1) * gap) / n;
+      const KeyId all[6] = {SHUFFLE, PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP};
+      const KeyId *order = six ? all : all + 1;
       for (int i = 0; i < n; ++i) keys_[order[i]] = make_key(parent, order[i] == PLAY ? theme::ACCENT : theme::TRACK,
                                                             i * (kw + gap), keys_y, kw, key, icon_of(order[i]), Font::ICON);
     } else {
@@ -373,6 +379,7 @@ class ControllerTile : public tessera::Tile {
       case NEXT: return ICON_NEXT;
       case VOL_DOWN: return ICON_VOLUME_DOWN;
       case VOL_UP: return ICON_VOLUME_UP;
+      case SHUFFLE: return ICON_SHUFFLE;
       default: return ICON_PLAY;
     }
   }
@@ -421,6 +428,9 @@ class ControllerTile : public tessera::Tile {
         break;
       case NEXT:
         sent = tessera::action("media_player.media_next_track", p.entity);
+        break;
+      case SHUFFLE:
+        sent = tessera::wish(p.entity, tessera::Wish::SHUFFLE, p.shuffle ? "0" : "1");
         break;
       case VOL_DOWN:
       case VOL_UP:
@@ -561,11 +571,13 @@ class ControllerTile : public tessera::Tile {
     const uint32_t f = p ? p->features : 0;
     const bool enabled[KEYS] = {live && (f & F_PREVIOUS), live && (f & (F_PLAY | F_PAUSE)), live && (f & F_NEXT),
                                 live && (f & (F_VOLUME_SET | F_VOLUME_STEP)) && p->volume >= 0,
-                                live && (f & (F_VOLUME_SET | F_VOLUME_STEP)) && p->volume >= 0};
+                                live && (f & (F_VOLUME_SET | F_VOLUME_STEP)) && p->volume >= 0, live && (f & F_SHUFFLE)};
     for (int i = 0; i < KEYS; ++i) {
       Key &k = keys_[i];
       if (!k.block) continue;
-      const bool accent = i == PLAY;
+      // Play is the accent key; shuffle is one while it is on.
+      const bool accent = i == PLAY || (i == SHUFFLE && enabled[i] && p->shuffle);
+      if (i == SHUFFLE) ui::set_fill(k.block, accent ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
       ui::set_color(k.icon, enabled[i] ? (accent ? theme::ON_ACCENT : theme::INK) : theme::SUBTLE);
       if (i == PLAY) ui::set_text(k.icon, ui::icon(s == Status::PLAYING ? ICON_PAUSE : ICON_PLAY));
       if (i == VOL_DOWN) ui::set_text(k.icon, ui::icon(p && p->muted ? ICON_MUTED : ICON_VOLUME_DOWN));
