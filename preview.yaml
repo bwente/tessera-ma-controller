@@ -1,0 +1,69 @@
+# What tools/preview.py of the plugins repository shows (docs/PREVIEW.md): the controller playing, with a choice of
+# players and a row of playlists, a short controller, a player that went away, and two playlist tiles. Example
+# entities only; never a token or an address here.
+tiles:
+  - tile: controller
+    name: Living room
+    entity: media_player.living_room
+    options:
+      player_2: media_player.kitchen
+      player_3: media_player.office
+      playlists: ["Focus | library://playlist/1 | heart", "Relax | library://playlist/2 | night",
+                  "Party | library://playlist/4 | party", "Radio | library://radio/5 | radio"]
+    sizes: [full, 4x3, 3x2]
+  - tile: controller
+    name: Kitchen
+    entity: media_player.kitchen
+    sizes: [2x1, 3x1]
+  - tile: controller
+    name: Porch
+    entity: media_player.porch
+    options: { player_2: media_player.kitchen }
+    sizes: [3x2]
+  - tile: playlist
+    name: Focus
+    options: { label: Focus, uri: "library://playlist/1", icon: heart, player: media_player.living_room }
+    sizes: [1x1, 2x1]
+  - tile: playlist
+    name: Radio
+    options: { label: Radio, uri: "library://radio/5", icon: radio }
+    sizes: [1x1]
+
+states:
+  media_player.living_room:
+    state: playing
+    attributes:
+      friendly_name: Living room
+      media_title: Evening Drive
+      media_artist: Nova Coast
+      media_album_name: Night Roads
+      media_duration: 245
+      media_position: 62
+      media_position_updated_at: "{now}"
+      volume_level: 0.35
+      is_volume_muted: false
+      supported_features: 4127295
+      mass_player_type: player
+  media_player.kitchen:
+    state: paused
+    attributes:
+      friendly_name: Kitchen
+      media_title: Morning Coffee
+      media_artist: The Slow Spoons
+      media_duration: 198
+      media_position: 40
+      media_position_updated_at: "{now}"
+      volume_level: 0.2
+      is_volume_muted: false
+      supported_features: 4127295
+      mass_player_type: player
+  media_player.office:
+    state: idle
+    attributes: { friendly_name: Office, volume_level: 0.5, supported_features: 4127295, mass_player_type: player }
+  media_player.porch:
+    state: unavailable
+    attributes: { friendly_name: Porch }
+
+cards:
+  - { card: playlists, entity: media_player.living_room }
+  - { card: players, entity: media_player.living_room }
