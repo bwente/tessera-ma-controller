@@ -7,9 +7,6 @@ Control your Music Assistant players from a Tessera screen: the cover, the title
 plays, large keys for previous, play or pause, next and the volume, a choice of speakers, and playlists that start with
 one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant, another screen) shows here too.
 
-It is the Tessera version of [MMM-MusicAssistant-Controller](https://github.com/bwente/MMM-MusicAssistant-Controller),
-a MagicMirror module, and behaves the same way where Tessera allows it.
-
 ## Set up
 
 1. In Home Assistant, add the **Music Assistant** integration (Settings, Devices and services) if you have not, and
@@ -70,17 +67,16 @@ playlists, place **Music Assistant playlist** tiles.
 - **A player that goes away** stays chosen: the tile says so and sends nothing, rather than playing on another
   speaker. Choose another one yourself, or wait for it to come back.
 
-## Differences from the MagicMirror module
+## Limits
 
-| MagicMirror module | This plugin | Why |
-| --- | --- | --- |
-| Connects to Music Assistant's `/ws` with a token | Uses Home Assistant's Music Assistant integration | A Tessera plugin opens no connection of its own; Home Assistant is its backend. |
-| With no players configured, lists all of Music Assistant's players | A tile always names its players (up to six) | A plugin gets the entities chosen in the editor, not a list of every player. |
-| Player IDs are Music Assistant's | Players are Home Assistant entities (`media_player.kitchen`) | The same players, named the way Home Assistant names them. |
-| The choice is kept in the browser | The choice is kept while the screen runs | A restart of the screen goes back to the first available player. |
-| Covers for every player | The cover of the tile's own player only; the icon of a speaker for the others | Tessera paints a plugin tile's cover only for the tile's own entity. |
-| Playlist artwork | Playlist icons | Music Assistant's images are on your network, and a plugin may only show pictures from Home Assistant or the internet. |
-| Keyboard and mouse, visible focus | Touch | Tessera screens are touch screens; the keys are at least 9 to 10 mm across, as Tessera's own. |
+- A tile names its players: the one it belongs to and up to five more. Home Assistant gives a plugin the entities
+  chosen in the editor, not a list of every player.
+- Only the tile's own player shows its cover; the others show the icon of a speaker. Tessera paints a plugin tile's
+  cover only for its own entity.
+- Playlists show an icon, not their artwork: Music Assistant's images are on your network, and a plugin may show
+  pictures only from Home Assistant or the internet.
+- The chosen player is kept while the screen runs; after a restart the tile starts on its first available player.
+- Touch only: Tessera screens have no keyboard or mouse. The keys are at least 9 to 10 mm across, as Tessera's own.
 
 ## Good to know
 

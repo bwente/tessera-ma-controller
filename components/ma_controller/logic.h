@@ -88,7 +88,7 @@ struct Roster {
   }
 };
 
-// The MagicMirror module's selector, with a Tessera tile's means: a tile always names its players (Home Assistant
+// The selector: a tile always names its players (Home Assistant
 // gives a plugin no list of every player), so "none configured" is a tile that has no player yet. One player: no
 // selector. Several: the selector lists the configured players that are available.
 inline bool selector_shown(const Roster &r) { return r.count > 1; }
