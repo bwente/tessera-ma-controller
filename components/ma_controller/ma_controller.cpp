@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 
 namespace esphome::ma_controller {
@@ -99,42 +100,45 @@ class ControllerTile : public tessera::Tile {
     height_ = c.height;
     step_ = c.options["volume_step"] | 5;
     shelf_ = plugin_->shelf(tile_);
+    if (!shelf_) {   // more controllers than shelves: one of its own, which no card or playlist tile reads
+      own_shelf_.reset(new Shelf());
+      shelf_ = own_shelf_.get();
+    }
+    Roster &roster = shelf_->roster;
+    roster.count = 0;
     // The players: the tile's own entity first, then the options in order; each option remembers its slot.
-    roster_.add(c.entity ? c.entity : "");
-    for (int i = 0; i < MAX_PLAYERS - 1; ++i) option_slot_[i] = roster_.add(c.options[EXTRA_OPTIONS[i]] | "");
+    roster.add(c.entity ? c.entity : "");
+    for (int i = 0; i < MAX_PLAYERS - 1; ++i) option_slot_[i] = roster.add(c.options[EXTRA_OPTIONS[i]] | "");
     own_ = c.entity && *c.entity ? 0 : -1;
     // The playlists: slots 1 to 4, each a label, a URI and an icon; a slot without a URI is left out.
-    playlist_count_ = 0;
+    int &count = shelf_->playlists;
+    count = 0;
     for (int i = 1; i <= MAX_PLAYLISTS; ++i) {
       char key[24], line[200];
       std::snprintf(key, sizeof(key), "playlist_%d_", i);
       const std::string k(key);
       std::snprintf(line, sizeof(line), "%s | %s | %s", c.options[k + "label"] | "", c.options[k + "uri"] | "",
                     c.options[k + "icon"] | "playlist");
-      if (parse_playlist(line, playlists_[playlist_count_])) ++playlist_count_;
+      if (parse_playlist(line, shelf_->playlist[count])) ++count;
     }
-    if (shelf_) {
-      shelf_->roster = roster_;
-      shelf_->playlists = playlist_count_;
-      for (int i = 0; i < playlist_count_; ++i) shelf_->playlist[i] = playlists_[i];
-      shelf_->version++;
-    }
+    shelf_->version++;
     layout(c.parent);
   }
 
   void on_state(JsonObjectConst data) override {
     // Every chosen player starts as missing; what Home Assistant sends fills it in.
-    for (int i = 0; i < roster_.count; ++i) {
+    Roster &roster = shelf_->roster;
+    for (int i = 0; i < roster.count; ++i) {
       Player fresh;
-      copy(fresh.entity, sizeof(fresh.entity), roster_.players[i].entity);
-      roster_.players[i] = fresh;
+      copy(fresh.entity, sizeof(fresh.entity), roster.players[i].entity);
+      roster.players[i] = fresh;
     }
-    if (own_ >= 0 && !data["state"].isNull()) read_player(data, roster_.players[own_]);
+    if (own_ >= 0 && !data["state"].isNull()) read_player(data, roster.players[own_]);
     JsonObjectConst entities = data["entities"];
     for (int i = 0; i < MAX_PLAYERS - 1; ++i) {
       if (option_slot_[i] < 0 || option_slot_[i] == own_) continue;
       JsonObjectConst e = entities[EXTRA_OPTIONS[i]];
-      if (!e.isNull() && !e["state"].isNull()) read_player(e, roster_.players[option_slot_[i]]);
+      if (!e.isNull() && !e["state"].isNull()) read_player(e, roster.players[option_slot_[i]]);
     }
     too_large_ = std::string(data["wait"] | "") == "too_large";
     settle();
@@ -143,14 +147,16 @@ class ControllerTile : public tessera::Tile {
 
   void on_tick(uint32_t epoch) override {
     now_ = epoch;
-    if (shelf_ && shelf_->play_request >= 0) {   // a playlist chosen on the playlists card
+    if (shelf_->play_request >= 0) {   // a playlist chosen on the playlists card
       const int i = shelf_->play_request;
       shelf_->play_request = -1;
-      if (i < playlist_count_) play(i);
+      if (i < shelf_->playlists) play(i);
     }
-    if (shelf_ && strcmp(shelf_->selected, selected_entity()) != 0) settle();   // the players card chose another
+    if (strcmp(shelf_->selected, selected_entity()) != 0) settle();   // the players card chose another
     if (pending_.active) {
-      const Player *p = selected_ >= 0 ? &roster_.players[selected_] : nullptr;
+      // The player it was sent to, which need not be the one the tile acts on by now.
+      const int sent_to = shelf_->roster.find(pending_.entity);
+      const Player *p = sent_to >= 0 ? &shelf_->roster.players[sent_to] : nullptr;
       const Outcome o = check_pending(pending_, p, now_);
       if (o == Outcome::STARTED) {
         pending_.active = false;
@@ -170,7 +176,7 @@ class ControllerTile : public tessera::Tile {
 
   bool tap_repeats() override {
     const tessera::Point p = tessera::tap_point();
-    return keys_[VOL_DOWN].hit(p, slack()) || keys_[VOL_UP].hit(p, slack());
+    return (keys_[VOL_DOWN].hit(p, slack()) && enabled(VOL_DOWN)) || (keys_[VOL_UP].hit(p, slack()) && enabled(VOL_UP));
   }
 
   void on_tap() override {
@@ -183,9 +189,9 @@ class ControllerTile : public tessera::Tile {
     if (more_.hit(p, s)) return open("playlists", "playlists");
     if (selector_.hit(p, s)) return open("players", "players");
     // Anywhere else: the players when there is a choice, else the playlists the tile has no room to show.
-    if (selector_shown(roster_))
+    if (selector_shown(shelf_->roster))
       open("players", "players");
-    else if (playlist_count_ > shown_playlists_)
+    else if (shelf_->playlists > shown_playlists_)
       open("playlists", "playlists");
   }
 
@@ -197,8 +203,6 @@ class ControllerTile : public tessera::Tile {
   }
 
  private:
-  enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, KEYS };
-
   int slack() const { return ui::px(4); }
 
   // A new track: the cover's place (and its ground) a few pixels smaller than the last track's, so the screen asks for
@@ -217,12 +221,13 @@ class ControllerTile : public tessera::Tile {
     }
     if (art_icon_) lv_obj_set_pos(art_icon_, 0, (h - ui::line_height(Font::ICON)) / 2);
   }
-  const char *selected_entity() const { return selected_ >= 0 ? roster_.players[selected_].entity : ""; }
+  const char *selected_entity() const { return selected_ >= 0 ? shelf_->roster.players[selected_].entity : ""; }
 
   void layout(lv_obj_t *parent) {
     const int W = width_, H = height_, gap = ui::px(6);
     const int key = std::min(ui::mm(10), H), title_h = ui::line_height(Font::TITLE), body_h = ui::line_height(Font::BODY);
-    const bool selector = selector_shown(roster_);
+    const bool selector = selector_shown(shelf_->roster);
+    const int playlist_count = shelf_->playlists;
     const int select_h = body_h + ui::px(6);
     const int info_min = title_h + 2 * body_h + gap + (selector ? select_h + ui::px(2) : 0);
     const bool tall = H >= info_min + gap + key;
@@ -230,7 +235,7 @@ class ControllerTile : public tessera::Tile {
     if (tall) {
       keys_y = H - key;
       info_h = keys_y - gap;
-      if (playlist_count_ && H >= info_min + 2 * (gap + key)) {
+      if (playlist_count && H >= info_min + 2 * (gap + key)) {
         row_y = keys_y - gap - key;
         info_h = row_y - gap;
       }
@@ -338,8 +343,8 @@ class ControllerTile : public tessera::Tile {
     if (row_y >= 0) {
       const int min_w = ui::mm(16);
       int fit = std::max(1, (W + gap) / (min_w + gap));
-      const bool more = playlist_count_ > fit;
-      shown_playlists_ = more ? fit - 1 : playlist_count_;
+      const bool more = playlist_count > fit;
+      shown_playlists_ = more ? fit - 1 : playlist_count;
       const int n = shown_playlists_ + (more ? 1 : 0), kw = (W - (n - 1) * gap) / n;
       for (int i = 0; i < n; ++i) {
         Key k;
@@ -351,12 +356,12 @@ class ControllerTile : public tessera::Tile {
         const int ih = ui::line_height(Font::ICON_SMALL);
         k.icon = ui::label(k.block, Font::ICON_SMALL, theme::INK);
         lv_obj_set_pos(k.icon, ui::px(6), (key - ih) / 2);
-        ui::set_text(k.icon, ui::icon(is_more ? ICON_PLAYLIST : playlists_[i].icon));
+        ui::set_text(k.icon, ui::icon(is_more ? ICON_PLAYLIST : shelf_->playlist[i].icon));
         k.word = ui::label(k.block, Font::BODY, theme::INK);
         const int wx = ui::px(10) + ih;
         lv_obj_set_width(k.word, std::max(1, kw - wx - ui::px(4)));
         lv_obj_set_pos(k.word, wx, (key - body_h) / 2);
-        ui::set_text(k.word, is_more ? plugin_->text("more") : std::string(playlists_[i].label));
+        ui::set_text(k.word, is_more ? plugin_->text("more") : std::string(shelf_->playlist[i].label));
         k.x = i * (kw + gap), k.y = row_y, k.w = kw, k.h = key, k.shown = true;
         if (is_more)
           more_ = k;
@@ -403,17 +408,14 @@ class ControllerTile : public tessera::Tile {
     }
   }
 
-  // The player acted on, the shelf and the screen's last choice, and whether every player is down.
+  // The player acted on, and whether every player is down. It runs on every state update, so it never touches what a
+  // person chose: not the tile's choice, and not the screen's last one.
   void settle() {
-    selected_ = resolve_selection(roster_, shelf_ ? shelf_->selected : "");
-    const Player *p = selected_ >= 0 ? &roster_.players[selected_] : nullptr;
-    if (shelf_) {
-      copy(shelf_->selected, sizeof(shelf_->selected), selected_entity());
-      shelf_->roster = roster_;
-      shelf_->version++;
-    }
-    if (p) plugin_->set_last_selected(p->entity, reachable(p->state));
-    if (roster_.count && roster_.available() == 0) {
+    const Roster &roster = shelf_->roster;
+    selected_ = resolve_selection(roster, shelf_->choice);
+    copy(shelf_->selected, sizeof(shelf_->selected), selected_entity());
+    shelf_->version++;
+    if (roster.count && roster.available() == 0) {
       if (!down_since_) down_since_ = now_ ? now_ : tessera::epoch();
     } else {
       down_since_ = 0;
@@ -427,16 +429,20 @@ class ControllerTile : public tessera::Tile {
   }
 
   void open(const char *card, const char *title_key) {
-    tessera::open_card(plugin_->plugin_id(), card, own_ >= 0 ? roster_.players[own_].entity : "", tile_,
+    tessera::open_card(plugin_->plugin_id(), card, own_ >= 0 ? shelf_->roster.players[own_].entity : "", tile_,
                        plugin_->text(title_key));
   }
 
-  Status status() const { return classify(roster_, selected_, down_since_, now_); }
+  Status status() const { return classify(shelf_->roster, selected_, down_since_, now_); }
+  bool enabled(KeyId key) const {
+    return selected_ >= 0 && key_enabled(key, status(), shelf_->roster.players[selected_]);
+  }
 
   void press(KeyId key) {
     const Status s = status();
-    if (!can_command(s) || selected_ < 0) return;   // never to a missing or unavailable player
-    const Player &p = roster_.players[selected_];
+    // Never to a missing or unavailable player, nor what the player does not support: a faded key does nothing.
+    if (!enabled(key)) return;
+    const Player &p = shelf_->roster.players[selected_];
     bool sent = true;
     switch (key) {
       case PLAY:
@@ -453,7 +459,7 @@ class ControllerTile : public tessera::Tile {
         break;
       case VOL_DOWN:
       case VOL_UP:
-        if (p.muted) {
+        if (unmutes(p)) {
           sent = tessera::wish(p.entity, tessera::Wish::MUTED, "0");
         } else {
           const int v = step_volume(p.volume, key == VOL_UP ? 1 : -1, step_);
@@ -468,14 +474,14 @@ class ControllerTile : public tessera::Tile {
   }
 
   void play(int index) {
-    if (index < 0 || index >= playlist_count_) return;
+    if (index < 0 || index >= shelf_->playlists) return;
     const Status s = status();
     if (!can_command(s) || selected_ < 0) {
       notice(plugin_->text(s == Status::NO_PLAYER ? "no_target" : "not_sent"));
       return;
     }
     PlayRequest r;
-    if (!play_request(playlists_[index], roster_.players[selected_].entity, r)) return;
+    if (!play_request(shelf_->playlist[index], shelf_->roster.players[selected_].entity, r)) return;
     JsonDocument d;
     d["media_id"] = r.media_id;
     if (r.media_type[0]) d["media_type"] = r.media_type;
@@ -484,15 +490,15 @@ class ControllerTile : public tessera::Tile {
       notice(plugin_->text("not_sent"));
       return;
     }
-    start_pending(pending_, roster_.players[selected_], now_ ? now_ : tessera::epoch());
-    copy(pending_label_, sizeof(pending_label_), playlists_[index].label);
+    start_pending(pending_, shelf_->roster.players[selected_], now_ ? now_ : tessera::epoch());
+    copy(pending_label_, sizeof(pending_label_), shelf_->playlist[index].label);
     paint();
   }
 
   // Every text and colour from the members: only what differs changes on the glass.
   void paint() {
     const Status s = status();
-    const Player *p = selected_ >= 0 ? &roster_.players[selected_] : nullptr;
+    const Player *p = selected_ >= 0 ? &shelf_->roster.players[selected_] : nullptr;
     const bool media = (s == Status::PLAYING || s == Status::PAUSED) && p && p->title[0];
     std::string title, line;
     uint32_t icon = ICON_MUSIC;
@@ -588,17 +594,14 @@ class ControllerTile : public tessera::Tile {
 
     // The keys: faded where the player or the moment does not take them.
     const bool live = can_command(s) && p;
-    const uint32_t f = p ? p->features : 0;
-    const bool enabled[KEYS] = {live && (f & F_PREVIOUS), live && (f & (F_PLAY | F_PAUSE)), live && (f & F_NEXT),
-                                live && (f & (F_VOLUME_SET | F_VOLUME_STEP)) && p->volume >= 0,
-                                live && (f & (F_VOLUME_SET | F_VOLUME_STEP)) && p->volume >= 0, live && (f & F_SHUFFLE)};
     for (int i = 0; i < KEYS; ++i) {
       Key &k = keys_[i];
       if (!k.block) continue;
+      const bool on = enabled(static_cast<KeyId>(i));
       // Play is the accent key; shuffle is one while it is on.
-      const bool accent = i == PLAY || (i == SHUFFLE && enabled[i] && p->shuffle);
+      const bool accent = i == PLAY || (i == SHUFFLE && on && p->shuffle);
       if (i == SHUFFLE) ui::set_fill(k.block, accent ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
-      ui::set_color(k.icon, enabled[i] ? (accent ? theme::ON_ACCENT : theme::INK) : theme::SUBTLE);
+      ui::set_color(k.icon, on ? (accent ? theme::ON_ACCENT : theme::INK) : theme::SUBTLE);
       if (i == PLAY) ui::set_text(k.icon, ui::icon(s == Status::PLAYING ? ICON_PAUSE : ICON_PLAY));
       if (i == VOL_DOWN) ui::set_text(k.icon, ui::icon(p && p->muted ? ICON_MUTED : ICON_VOLUME_DOWN));
     }
@@ -614,13 +617,12 @@ class ControllerTile : public tessera::Tile {
   }
 
   MaController *plugin_;
-  Shelf *shelf_ = nullptr;
-  Roster roster_;
+  Shelf *shelf_ = nullptr;             // its players and playlists; set in create(), before anything reads it
+  std::unique_ptr<Shelf> own_shelf_;   // the shelf of a tile the plugin had none for
   int option_slot_[MAX_PLAYERS - 1] = {-1, -1, -1, -1, -1};
   int own_ = -1, selected_ = -1, tile_ = -1, step_ = 5;
   int width_ = 0, height_ = 0;
-  Playlist playlists_[MAX_PLAYLISTS];
-  int playlist_count_ = 0, shown_playlists_ = 0;
+  int shown_playlists_ = 0;
   Pending pending_;
   char pending_label_[LABEL_LEN] = "";
   char notice_[NAME_LEN * 2] = "";
@@ -694,8 +696,9 @@ class ListCard : public tessera::Card {
     if (kind_ == PLAYERS) {
       const Player &pl = shelf_->roster.players[i];
       if (!reachable(pl.state)) return;   // a player that is not there is not a choice
+      copy(shelf_->choice.chosen, sizeof(shelf_->choice.chosen), pl.entity);
       copy(shelf_->selected, sizeof(shelf_->selected), pl.entity);
-      plugin_->set_last_selected(pl.entity, true);
+      plugin_->set_last_chosen(pl.entity);
     } else {
       shelf_->play_request = i;           // the tile plays it in its next tick, and watches it start
     }
@@ -826,8 +829,8 @@ class PlaylistTile : public tessera::Tile {
 
   void on_tap() override {
     if (!valid_) return;
-    const char *target = player_.entity[0] ? player_.entity : plugin_->last_selected();
-    const bool there = player_.entity[0] ? reachable(player_.state) : plugin_->last_selected_reachable();
+    const char *target = player_.entity[0] ? player_.entity : plugin_->playlist_target();
+    const bool there = player_.entity[0] ? reachable(player_.state) : plugin_->player_reachable(target);
     if (!target[0]) return notice(plugin_->text("no_target"));
     if (!there) return notice(plugin_->text("target_unavailable"));
     PlayRequest r;
@@ -869,7 +872,7 @@ class PlaylistTile : public tessera::Tile {
         sub = tessera::fill(plugin_->text("on_player"), "name", player_.name);
       }
     } else {
-      sub = plugin_->text(plugin_->last_selected()[0] ? "on_selected" : "no_target");
+      sub = plugin_->text(plugin_->playlist_target()[0] ? "on_selected" : "no_target");
     }
     ui::set_text(sub_, sub);
     ui::set_tone(sub_, tone, theme::MUTED);
@@ -889,30 +892,40 @@ class PlaylistTile : public tessera::Tile {
 
 Shelf *MaController::shelf(int tile) {
   if (tile < 0) return nullptr;
-  // Room for every shelf at once, on first use: push_back then never moves a shelf a tile or card points to. A screen
-  // without a controller tile keeps none of this memory.
-  if (shelves_.capacity() < MAX_SHELVES) shelves_.reserve(MAX_SHELVES);
-  for (auto &s : shelves_)
-    if (s.tile == tile) return &s;
-  for (auto &s : shelves_)
-    if (s.tile < 0) {
-      s = Shelf();
-      s.tile = tile;
-      return &s;
+  // One shelf at a time, each when its controller first shows: a screen pays for the controllers it has.
+  for (Shelf *&s : shelves_) {
+    if (!s) {
+      s = new Shelf();
+      s->tile = tile;
     }
-  if (shelves_.size() >= MAX_SHELVES) return nullptr;
-  shelves_.push_back(Shelf());
-  shelves_.back().tile = tile;
-  return &shelves_.back();
+    if (s->tile == tile) return s;
+  }
+  crowded_ = true;
+  return nullptr;
 }
 
 Shelf *MaController::shelf_for(int tile, const char *entity) {
-  if (tile >= 0) return shelf(tile);
-  // A card opened without its tile (a tap action, a settings row): the shelf of a controller whose player it is.
-  if (!entity || !*entity) return nullptr;
-  for (auto &s : shelves_)
-    if (s.tile >= 0 && s.roster.find(entity) >= 0) return &s;
+  // By its tile, or, for a card opened without one (a tap action, a settings row), a controller whose player it is.
+  for (Shelf *s : shelves_)
+    if (s && (tile >= 0 ? s->tile == tile : s->roster.find(entity) >= 0)) return s;
   return nullptr;
+}
+
+const char *MaController::playlist_target() const {
+  if (crowded_) return last_chosen_;   // a controller without a shelf may be on another player: no guess
+  const char *acting[MAX_SHELVES];
+  int n = 0;
+  for (const Shelf *s : shelves_)
+    if (s) acting[n++] = s->selected;
+  return shared_target(last_chosen_, acting, n);
+}
+
+bool MaController::player_reachable(const char *entity) const {
+  for (const Shelf *s : shelves_) {
+    const int i = s ? s->roster.find(entity) : -1;
+    if (i >= 0 && reachable(s->roster.players[i].state)) return true;
+  }
+  return false;
 }
 
 void MaController::setup() {

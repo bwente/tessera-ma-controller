@@ -30,13 +30,20 @@ static void report(Roster &r, const char *entity, const char *state, const char 
   p.music_assistant = true;
 }
 
+// The slot a tile acts on when a person chose `chosen` ("" for nobody did) and it took nothing itself before.
+static int select(const Roster &r, const char *chosen) {
+  Choice c;
+  copy(c.chosen, sizeof(c.chosen), chosen);
+  return resolve_selection(r, c);
+}
+
 static void test_player_filtering() {
   // No player chosen: the tile asks for one, no selector, nothing to act on.
   Roster none;
   none.add("");
   CHECK(none.count == 0);
   CHECK(!selector_shown(none));
-  CHECK(resolve_selection(none, "") == -1);
+  CHECK(select(none, "") == -1);
   CHECK(classify(none, -1, 0, 1000) == Status::NO_PLAYER);
 
   // One player: no selector, that player.
@@ -44,7 +51,7 @@ static void test_player_filtering() {
   one.add("media_player.kitchen");
   report(one, "media_player.kitchen", "idle");
   CHECK(!selector_shown(one));
-  CHECK(resolve_selection(one, "") == 0);
+  CHECK(select(one, "") == 0);
 
   // Several: the selector lists the available ones only; duplicates and empty options are left out.
   Roster many;
@@ -66,13 +73,13 @@ static void test_player_filtering() {
   CHECK(n == 3);
 
   // No remembered choice: the first available. A remembered one is kept, even when it is unavailable.
-  CHECK(resolve_selection(many, "") == 0);
-  CHECK(resolve_selection(many, "media_player.porch") == 2);
-  CHECK(resolve_selection(many, "media_player.office") == 1);
+  CHECK(select(many, "") == 0);
+  CHECK(select(many, "media_player.porch") == 2);
+  CHECK(select(many, "media_player.office") == 1);
   CHECK(classify(many, 1, 0, 1000) == Status::PLAYER_UNAVAILABLE);
   CHECK(!can_command(classify(many, 1, 0, 1000)));
   // A remembered player no longer configured falls back to the first available, never a removed entity.
-  CHECK(resolve_selection(many, "media_player.garage") == 0);
+  CHECK(select(many, "media_player.garage") == 0);
 
   // First player unavailable: the first available one is chosen at the start.
   Roster first_down;
@@ -80,7 +87,85 @@ static void test_player_filtering() {
   first_down.add("media_player.porch");
   report(first_down, "media_player.kitchen", "unavailable");
   report(first_down, "media_player.porch", "paused", "Song B");
-  CHECK(resolve_selection(first_down, "") == 1);
+  CHECK(select(first_down, "") == 1);
+}
+
+// A player the tile fell back on is not a choice: it gives way to the tile's own player, and only a choice is kept.
+static void test_fallback_is_no_choice() {
+  Roster r;
+  r.add("media_player.living_room");
+  r.add("media_player.kitchen");
+  r.add("media_player.porch");
+  Choice c;
+  // Nothing is there yet: the tile's own player, and nothing is kept.
+  CHECK(resolve_selection(r, c) == 0);
+  CHECK(!c.automatic[0]);
+  // Only the kitchen is up when the screen starts, then the tile's own player comes back.
+  report(r, "media_player.living_room", "unavailable");
+  report(r, "media_player.kitchen", "idle");
+  CHECK(resolve_selection(r, c) == 1);
+  CHECK(!c.chosen[0]);
+  report(r, "media_player.porch", "idle");
+  CHECK(resolve_selection(r, c) == 1);
+  // The fallback goes away as well: the tile does not wander on to a third speaker.
+  report(r, "media_player.kitchen", "unavailable");
+  CHECK(resolve_selection(r, c) == 1);
+  report(r, "media_player.living_room", "idle");
+  CHECK(resolve_selection(r, c) == 0);
+  CHECK(!c.chosen[0]);
+  // From then on the tile stays with its own player, also while that one is away.
+  report(r, "media_player.kitchen", "playing", "Song A");
+  report(r, "media_player.living_room", "unavailable");
+  CHECK(resolve_selection(r, c) == 0);
+  // A person's choice holds, whatever the tile's own player does.
+  copy(c.chosen, sizeof(c.chosen), "media_player.kitchen");
+  CHECK(resolve_selection(r, c) == 1);
+  report(r, "media_player.living_room", "idle");
+  CHECK(resolve_selection(r, c) == 1);
+}
+
+// Two controllers on one screen: a playlist tile without a player of its own follows what a person chose, never the
+// controller that reported last.
+static void test_playlist_follows_a_choice() {
+  const char *living = "media_player.living_room", *kitchen = "media_player.kitchen";
+  const char *none[] = {""}, *one[] = {living, ""}, *same[] = {living, living}, *two[] = {living, kitchen},
+             *swapped[] = {kitchen, living};
+  CHECK(!strcmp(shared_target("", none, 1), ""));
+  CHECK(!strcmp(shared_target("", none, 0), ""));
+  CHECK(!strcmp(shared_target("", one, 2), living));
+  CHECK(!strcmp(shared_target("", same, 2), living));
+  CHECK(!strcmp(shared_target("", two, 2), ""));
+  CHECK(!strcmp(shared_target("", swapped, 2), ""));
+  CHECK(!strcmp(shared_target(living, two, 2), living));
+  CHECK(!strcmp(shared_target(living, swapped, 2), living));
+}
+
+// A key does only what the player supports; a volume key needs a volume to step from.
+static void test_keys_follow_the_player() {
+  Player p;
+  p.state = State::IDLE;
+  for (int k = 0; k < KEYS; ++k) CHECK(!key_enabled(static_cast<KeyId>(k), Status::IDLE, p));
+  p.features = F_PLAY | F_PAUSE | F_NEXT | F_PREVIOUS | F_SHUFFLE | F_VOLUME_SET | F_VOLUME_MUTE;
+  p.volume = 30;
+  for (int k = 0; k < KEYS; ++k) {
+    CHECK(key_enabled(static_cast<KeyId>(k), Status::IDLE, p));
+    CHECK(!key_enabled(static_cast<KeyId>(k), Status::PLAYER_UNAVAILABLE, p));
+  }
+  // Off, with no volume reported: play may turn it on, the volume keys send nothing.
+  p.state = State::OFF;
+  p.volume = -1;
+  CHECK(key_enabled(PLAY, Status::OFF, p));
+  CHECK(!key_enabled(VOL_UP, Status::OFF, p) && !key_enabled(VOL_DOWN, Status::OFF, p));
+  // Muted: the volume keys take the sound back, when the player can.
+  p.muted = true;
+  CHECK(key_enabled(VOL_UP, Status::IDLE, p) && unmutes(p));
+  p.features &= ~F_VOLUME_MUTE;
+  CHECK(!key_enabled(VOL_UP, Status::IDLE, p) && !unmutes(p));
+  // No volume to set: no volume keys.
+  p.muted = false;
+  p.volume = 30;
+  p.features &= ~F_VOLUME_SET;
+  CHECK(!key_enabled(VOL_UP, Status::PLAYING, p));
 }
 
 static void test_missing_player_gets_no_commands() {
@@ -89,7 +174,7 @@ static void test_missing_player_gets_no_commands() {
   r.add("media_player.renamed");
   report(r, "media_player.kitchen", "playing", "Song A");
   // media_player.renamed was never reported: it is missing.
-  const int sel = resolve_selection(r, "media_player.renamed");
+  const int sel = select(r, "media_player.renamed");
   CHECK(sel == 1);
   CHECK(classify(r, sel, 0, 1000) == Status::PLAYER_MISSING);
   CHECK(!can_command(classify(r, sel, 0, 1000)));
@@ -125,7 +210,7 @@ static void test_playlist_targeting() {
   r.add("media_player.porch");
   report(r, "media_player.kitchen", "playing", "Song A");
   report(r, "media_player.porch", "idle");
-  const int sel = resolve_selection(r, "media_player.porch");
+  const int sel = select(r, "media_player.porch");
   parse_playlist("Focus | library://playlist/1", p);
   PlayRequest req;
   CHECK(play_request(p, r.players[sel].entity, req));
@@ -191,7 +276,7 @@ static void test_restart_recovery() {
   const uint32_t down = 5000;
   report(r, "media_player.kitchen", "unavailable");
   report(r, "media_player.porch", "unavailable");
-  int sel = resolve_selection(r, "media_player.kitchen");
+  int sel = select(r, "media_player.kitchen");
   CHECK(sel == 0);
   CHECK(classify(r, sel, down, down + 10) == Status::RECONNECTING);
   CHECK(!can_command(classify(r, sel, down, down + 10)));
@@ -203,14 +288,14 @@ static void test_restart_recovery() {
   // back keeps the person's choice and plays again.
   report(r, "media_player.kitchen", "paused", "Song A");
   report(r, "media_player.porch", "idle");
-  sel = resolve_selection(r, "media_player.kitchen");
+  sel = select(r, "media_player.kitchen");
   CHECK(sel == 0);
   CHECK(classify(r, sel, 0, down + 200) == Status::PAUSED);
   CHECK(can_command(classify(r, sel, 0, down + 200)));
 
   // Only the chosen player comes back late: the tile says so instead of switching to another speaker.
   report(r, "media_player.kitchen", "unavailable");
-  sel = resolve_selection(r, "media_player.kitchen");
+  sel = select(r, "media_player.kitchen");
   CHECK(sel == 0);
   CHECK(classify(r, sel, 0, down + 300) == Status::PLAYER_UNAVAILABLE);
 }
@@ -267,6 +352,9 @@ static void test_new_track_cover() {
 
 int main() {
   test_player_filtering();
+  test_fallback_is_no_choice();
+  test_playlist_follows_a_choice();
+  test_keys_follow_the_player();
   test_missing_player_gets_no_commands();
   test_playlist_targeting();
   test_external_changes_and_time();

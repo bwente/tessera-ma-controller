@@ -21,7 +21,7 @@
     "more": "More",
     "players": "Players",
     "playlists": "Playlists",
-    "no_target": "Choose a player first",
+    "no_target": "Choose a player",
     "target_unavailable": "The player is unavailable",
     "on_player": "On {name}",
     "on_selected": "On selected player",
