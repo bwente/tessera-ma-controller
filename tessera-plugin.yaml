@@ -4,7 +4,7 @@
 # keys Home Assistant's media_player actions, and a playlist music_assistant.play_media with its Music Assistant URI.
 # docs/MANIFEST.md of the plugins repository has every field.
 id: ma_controller
-version: 0.1.0
+version: 0.1.1
 # 0.31: tessera::wish on a tile (play and pause, the volume, the mute show at once); 0.30 ui::marquee; 0.17 cover:;
 # 0.15 options of kind entity.
 api: "0.31"
@@ -31,9 +31,9 @@ tiles:
     name: controller_name
     icon: speaker
     sizes: { min: 2x1, max: 4x3, full: true }
-    # About 38 LVGL objects (the cover, the words, the bar, six keys, the selector, a row of playlists) and the
-    # players, playlists and keys the tile keeps.
-    memory: 6000
+    # At its fullest about 20 labels and 15 blocks (3.2 KB), the tile's own members (0.9 KB) and its shelf (3 KB: six
+    # players and four playlists), which stays when the page goes.
+    memory: 7200
     # The cover of the tile's own player (cover:<entity>, plugin API 0.17).
     pictures: 1
     example: controller_example
@@ -72,7 +72,8 @@ tiles:
     name: playlist_name
     icon: playlist-music
     sizes: { min: 1x1, max: 2x2 }
-    memory: 900
+    # Three labels, and the playlist, the player and the request it keeps.
+    memory: 1200
     example: playlist_example
     options:
       - { id: label, kind: text, label: label, hint: label_hint }
@@ -94,7 +95,7 @@ tiles:
           - { value: party, label: icon_party }
           - { value: night, label: icon_night }
           - { value: run, label: icon_run }
-      - { id: player, kind: entity, domains: [media_player], attributes: [media_title], label: player, hint: player_hint }
+      - { id: player, kind: entity, domains: [media_player], attributes: [media_title, media_duration, media_position, media_position_updated_at, mass_player_type], label: player, hint: player_hint }
 
 cards:
   - { id: players, name: players_card }

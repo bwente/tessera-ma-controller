@@ -19,8 +19,8 @@ constexpr uint32_t START_TIMEOUT_S = 15;
 constexpr uint32_t NOTICE_S = 6;
 
 // Home Assistant's MediaPlayerEntityFeature bits the keys need.
-constexpr uint32_t F_PAUSE = 1, F_VOLUME_SET = 4, F_PREVIOUS = 16, F_NEXT = 32, F_VOLUME_STEP = 1024, F_PLAY = 16384,
-                   F_SHUFFLE = 32768;
+constexpr uint32_t F_PAUSE = 1, F_VOLUME_SET = 4, F_VOLUME_MUTE = 8, F_PREVIOUS = 16, F_NEXT = 32,
+                   F_PLAY = 16384, F_SHUFFLE = 32768;
 
 enum class State : uint8_t { MISSING, UNAVAILABLE, UNKNOWN, OFF, IDLE, PAUSED, PLAYING, BUFFERING };
 
@@ -102,15 +102,42 @@ inline int selector_slots(const Roster &r, int selected, int *out) {
   return n;
 }
 
-// The player a tile acts on. A remembered choice that is still configured stays, even while it is unavailable: the tile
-// says so and sends nothing, rather than playing on another speaker. With no (valid) choice, the first available
-// configured player, else the first configured one. -1 for a tile with no player.
-inline int resolve_selection(const Roster &r, const char *remembered) {
-  const int kept = r.find(remembered);
+// Which player a tile acts on, and why: the one a person chose, or, while nobody chose, the one the tile took itself.
+// The two are kept apart, so a player the tile fell back on never counts as a choice.
+struct Choice {
+  char chosen[ENTITY_LEN] = "";     // the player a person chose on this tile, "" for none
+  char automatic[ENTITY_LEN] = "";  // the player the tile took by itself, "" until one was available
+};
+
+// The slot of the player a tile acts on, -1 for a tile with no player. A person's choice that is still configured stays,
+// even while it is unavailable: the tile says so and sends nothing, rather than playing on another speaker. Without a
+// choice it is the tile's first player; while that one has not been available yet, the first available one, until the
+// first player is there. A player the tile took stays while it is away, as a choice does.
+inline int resolve_selection(const Roster &r, Choice &c) {
+  const int kept = r.find(c.chosen);
   if (kept >= 0) return kept;
-  for (int i = 0; i < r.count; ++i)
-    if (reachable(r.players[i].state)) return i;
-  return r.count ? 0 : -1;
+  if (!r.count) return -1;
+  int slot = r.find(c.automatic);
+  if (reachable(r.players[0].state)) slot = 0;
+  for (int i = 0; slot < 0 && i < r.count; ++i)
+    if (reachable(r.players[i].state)) slot = i;
+  if (slot < 0) return 0;   // none was available yet: nothing to keep
+  copy(c.automatic, sizeof(c.automatic), r.players[slot].entity);
+  return slot;
+}
+
+// The player a playlist tile without one of its own plays on: the last one a person chose on any controller. Before
+// anyone chose, the one player the controllers act on; "" when they act on different ones, since a guess may be the
+// wrong room. `acting` is each controller's player now ("" for none).
+inline const char *shared_target(const char *last_chosen, const char *const *acting, int count) {
+  if (last_chosen && *last_chosen) return last_chosen;
+  const char *only = "";
+  for (int i = 0; i < count; ++i) {
+    if (!acting[i] || !*acting[i]) continue;
+    if (*only && strcmp(only, acting[i]) != 0) return "";
+    only = acting[i];
+  }
+  return only;
 }
 
 // What the tile says, from the most to the least serious.
@@ -149,6 +176,26 @@ inline Status classify(const Roster &r, int selected, uint32_t down_since, uint3
 // Commands go only to a player that is there: never to a missing or unavailable one, never while reconnecting.
 inline bool can_command(Status s) {
   return s == Status::OFF || s == Status::IDLE || s == Status::PAUSED || s == Status::PLAYING;
+}
+
+enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, KEYS };
+
+// Whether the volume keys take the sound back first: a muted player that can be unmuted.
+inline bool unmutes(const Player &p) { return p.muted && (p.features & F_VOLUME_MUTE); }
+
+// Whether a key does something now: the player takes commands and supports what the key sends. What shows as faded and
+// what a tap does both come from here. A volume needs a known one to step from (a player that is off reports none).
+inline bool key_enabled(KeyId key, Status s, const Player &p) {
+  if (!can_command(s)) return false;
+  switch (key) {
+    case PREVIOUS: return p.features & F_PREVIOUS;
+    case PLAY: return p.features & (F_PLAY | F_PAUSE);
+    case NEXT: return p.features & F_NEXT;
+    case VOL_DOWN:
+    case VOL_UP: return unmutes(p) || ((p.features & F_VOLUME_SET) && p.volume >= 0);
+    case SHUFFLE: return p.features & F_SHUFFLE;
+    default: return false;
+  }
 }
 
 // Seconds played, counted on from Home Assistant's last report while it plays; -1 when unknown.
@@ -308,11 +355,12 @@ inline bool play_request(const Playlist &p, const char *entity, PlayRequest &out
 
 // ---- a command on its way ----
 
-// A playlist sent to a player waits until that player plays something new; after START_TIMEOUT_S it did not start.
+// A playlist sent to a player waits until that player plays it; after START_TIMEOUT_S it did not start.
 struct Pending {
   bool active = false;
   char entity[ENTITY_LEN] = "";
   char before[TEXT_LEN] = "";   // the title before the request
+  bool was_playing = false;     // it played already before the request
   uint32_t since = 0;
 };
 
@@ -322,17 +370,31 @@ inline void start_pending(Pending &w, const Player &p, uint32_t now) {
   w.active = true;
   copy(w.entity, sizeof(w.entity), p.entity);
   copy(w.before, sizeof(w.before), p.title);
+  w.was_playing = p.state == State::PLAYING || p.state == State::BUFFERING;
   w.since = now;
+}
+
+// Whether a player that plays now plays what was asked: another title, a player that was silent before, or the same
+// title from its beginning (an album played again starts with the track that was on).
+inline bool started(const Pending &w, const Player &p, uint32_t now) {
+  if (p.state != State::PLAYING && p.state != State::BUFFERING) return false;
+  if (!w.was_playing || strcmp(p.title, w.before) != 0) return true;
+  const int32_t at = elapsed(p, now);
+  return at >= 0 && now >= w.since && static_cast<uint32_t>(at) <= now - w.since;
 }
 
 inline Outcome check_pending(const Pending &w, const Player *p, uint32_t now) {
   if (!w.active) return Outcome::STARTED;
-  if (p && strcmp(p->entity, w.entity) == 0 && (p->state == State::PLAYING || p->state == State::BUFFERING) &&
-      strcmp(p->title, w.before) != 0)
-    return Outcome::STARTED;
+  if (p && strcmp(p->entity, w.entity) == 0 && started(w, *p, now)) return Outcome::STARTED;
   if (w.since && now >= w.since + START_TIMEOUT_S) return Outcome::FAILED;
   if (p && strcmp(p->entity, w.entity) == 0 && !reachable(p->state)) return Outcome::FAILED;
   return Outcome::WAITING;
+}
+
+// The words for a playlist that did not start, as a key of the translations. A speaker often has an entity of its own
+// integration beside Music Assistant's, by the same name: that one never plays a playlist, so say which mistake it is.
+inline const char *failure_key(const Player *p) {
+  return p && reachable(p->state) && !p->music_assistant ? "not_music_assistant" : "not_started";
 }
 
 }  // namespace esphome::ma_controller::logic

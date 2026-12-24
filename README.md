@@ -17,7 +17,9 @@ one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant,
 3. Add the plugin to a screen. The screen builds once.
 4. In **Layout**, place the **Music Assistant player** tile from the library's Plugins group, at 3x2 or larger for
    the full set of keys.
-5. In the inspector, choose its player. Under **More players**, add up to five more to switch between.
+5. In the inspector, choose its player. When a speaker is in the list twice, one is its own integration's and the other
+   is Music Assistant's: choose Music Assistant's, since only that one starts playlists. If you chose the other, a
+   playlist does not start and the tile says "Not Music Assistant". Under **More players**, add up to five more to switch between.
 6. Optional: under **Playlist 1** to **Playlist 4**, give each playlist a label, its Music Assistant URI and an icon
    from the list (below).
 7. Optional: place **Music Assistant playlist** tiles for the playlists you start most, each with a label, a URI and
@@ -53,12 +55,15 @@ playlists, place **Music Assistant playlist** tiles.
   `media_player.media_play_pause`, the volume as `media_player.volume_set` (a muted
   player is unmuted first), previous and next as `media_player.media_previous_track` and `media_next_track`. Play,
   pause, shuffle and the volume show at once, and Tessera puts the old value back if Home Assistant refuses. Keys a player does
-  not support are faded.
+  not support, and the volume of a player that reports none, are faded and do nothing.
 - **Playlists.** `music_assistant.play_media` on the chosen player, with the URI as `media_id`, the type read from the
   URI (`library://playlist/1` is a playlist), and `enqueue: replace`.
 - **Choosing a player.** One player: no selector. More: a selector above the title lists the available ones (tap it,
-  then a player). The choice stays while the screen runs, also when the page changes. A playlist tile without a
-  player of its own plays on the player last chosen on a controller of the same screen.
+  then a player). The choice stays while the screen runs, also when the page changes. Until you choose, the tile is on
+  its first player, or on the first available one while that has not been there yet since the screen started.
+- **Where a playlist tile plays.** On its own player when it has one, else on the player last chosen on a controller of
+  the same screen. Until you choose one after a start, it plays on the controller's player; with controllers on
+  different players it asks you to choose one. With several rooms on one screen, give each playlist tile its player.
 - **What the tile says.** No player chosen yet; reconnecting (every player went unavailable less than 90 seconds ago,
   as when Music Assistant or Home Assistant restarts); no players available (longer than that); the chosen player not
   found (renamed or removed in Home Assistant); the chosen player unavailable while others are not; off; nothing
@@ -75,7 +80,7 @@ playlists, place **Music Assistant playlist** tiles.
   cover only for its own entity.
 - Playlists show an icon, not their artwork: Music Assistant's images are on your network, and a plugin may show
   pictures only from Home Assistant or the internet.
-- The chosen player is kept while the screen runs; after a restart the tile starts on its first available player.
+- The chosen player is kept while the screen runs; after a restart the tile starts on its first player again.
 - Touch only: Tessera screens have no keyboard or mouse. The keys are at least 9 to 10 mm across, as Tessera's own.
 
 ## Good to know
@@ -88,7 +93,7 @@ playlists, place **Music Assistant playlist** tiles.
   back, and then shows the players as they are.
 - The time counts on from Home Assistant's last report while a track plays.
 - A screen remembers the chosen player for up to four controller tiles; a fifth works, but starts on its first
-  available player and has no players or playlists card.
+  player and has no players or playlists card.
 - Uses nothing outside your home: no internet service.
 
 ## Boards tried

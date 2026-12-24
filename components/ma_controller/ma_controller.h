@@ -10,9 +10,12 @@ namespace esphome::ma_controller {
 // Controller tiles a screen keeps a shelf for: more controllers on one screen work, without a remembered choice or cards.
 constexpr size_t MAX_SHELVES = 4;
 
-struct Shelf {
-  int tile = -1;                                  // the layout's tile index, -1 for a free entry
-  char selected[logic::ENTITY_LEN] = "";          // the player a person chose on that tile
+// Made once per controller tile, in PSRAM where the board has it. The tile works on it directly, so its players and
+// playlists are in memory once.
+struct Shelf : tessera::InPsram {
+  int tile = -1;                                  // the layout's tile index
+  logic::Choice choice;                           // the player a person chose on that tile, or the tile took itself
+  char selected[logic::ENTITY_LEN] = "";          // the player the tile acts on now
   logic::Roster roster;                           // its players, as last reported
   int playlists = 0;
   logic::Playlist playlist[logic::MAX_PLAYLISTS];
@@ -21,7 +24,7 @@ struct Shelf {
 };
 
 // The plugin: an ESPHome component and a tessera::Plugin. It registers the tiles and cards in setup() and keeps each
-// controller tile's shelf (in PSRAM, through tessera::List).
+// controller tile's shelf.
 class MaController : public Component, public tessera::Plugin {
  public:
   void setup() override;
@@ -31,18 +34,18 @@ class MaController : public Component, public tessera::Plugin {
   Shelf *shelf(int tile);
   // The shelf a card reads: its tile's, or, for a card opened without one, that of a controller with this player.
   Shelf *shelf_for(int tile, const char *entity);
-  // The player last chosen on any controller of this screen: what a playlist tile without a player of its own plays on.
-  const char *last_selected() const { return last_selected_; }
-  bool last_selected_reachable() const { return last_reachable_; }
-  void set_last_selected(const char *entity, bool reachable) {
-    logic::copy(last_selected_, sizeof(last_selected_), entity);
-    last_reachable_ = reachable;
-  }
+  // A person chose a player on a controller. Nothing else may call this: a state update is not a choice.
+  void set_last_chosen(const char *entity) { logic::copy(last_chosen_, sizeof(last_chosen_), entity); }
+  // What a playlist tile without a player of its own plays on: the player last chosen on any controller of this screen.
+  // Before anyone chose, the player of the screen's controller, or "" when the controllers are on different players.
+  const char *playlist_target() const;
+  // Whether a controller's player is there, as last reported.
+  bool player_reachable(const char *entity) const;
 
  private:
-  tessera::List<Shelf> shelves_;
-  char last_selected_[logic::ENTITY_LEN] = "";
-  bool last_reachable_ = false;
+  Shelf *shelves_[MAX_SHELVES] = {};   // filled from the front, never freed: tiles and cards point to them
+  bool crowded_ = false;                // a controller found no shelf free
+  char last_chosen_[logic::ENTITY_LEN] = "";
 };
 
 }  // namespace esphome::ma_controller
