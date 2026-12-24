@@ -318,6 +318,23 @@ static void test_pending_start() {
   start_pending(w, q, 100);
   CHECK(check_pending(w, &q, 100 + START_TIMEOUT_S - 1) == Outcome::WAITING);
   CHECK(check_pending(w, &q, 100 + START_TIMEOUT_S) == Outcome::FAILED);
+  // The same first track again: a player that was silent plays, or one that played goes back to the beginning.
+  Player r;
+  copy(r.entity, sizeof(r.entity), "media_player.kitchen");
+  copy(r.title, sizeof(r.title), "Track 1");
+  r.state = State::PAUSED;
+  start_pending(w, r, 100);
+  CHECK(check_pending(w, &r, 102) == Outcome::WAITING);
+  r.state = State::PLAYING;
+  CHECK(check_pending(w, &r, 102) == Outcome::STARTED);
+  r.position = 60;
+  r.position_at = 90;
+  start_pending(w, r, 100);
+  CHECK(check_pending(w, &r, 105) == Outcome::WAITING);                    // the old song goes on
+  CHECK(check_pending(w, &r, 100 + START_TIMEOUT_S) == Outcome::FAILED);
+  r.position = 0;
+  r.position_at = 103;
+  CHECK(check_pending(w, &r, 105) == Outcome::STARTED);
   // The player went away meanwhile: failed at once.
   q.state = State::UNAVAILABLE;
   CHECK(check_pending(w, &q, 101) == Outcome::FAILED);

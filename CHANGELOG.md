@@ -7,6 +7,7 @@
 - A controller that started on another speaker because its own was not there goes back to its own once that is
   available. A player you chose stays chosen.
 - A faded key does nothing when tapped. Volume + and - on a player that is off no longer set a very low volume.
+- Playing the album or playlist that is on already no longer says that it did not start.
 - Less memory for each controller, which matters most on the CYD, and the memory the editor counts is now the real use.
 
 ## 0.1.0

@@ -95,7 +95,7 @@ tiles:
           - { value: party, label: icon_party }
           - { value: night, label: icon_night }
           - { value: run, label: icon_run }
-      - { id: player, kind: entity, domains: [media_player], attributes: [media_title], label: player, hint: player_hint }
+      - { id: player, kind: entity, domains: [media_player], attributes: [media_title, media_duration, media_position, media_position_updated_at], label: player, hint: player_hint }
 
 cards:
   - { id: players, name: players_card }

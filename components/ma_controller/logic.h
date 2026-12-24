@@ -355,11 +355,12 @@ inline bool play_request(const Playlist &p, const char *entity, PlayRequest &out
 
 // ---- a command on its way ----
 
-// A playlist sent to a player waits until that player plays something new; after START_TIMEOUT_S it did not start.
+// A playlist sent to a player waits until that player plays it; after START_TIMEOUT_S it did not start.
 struct Pending {
   bool active = false;
   char entity[ENTITY_LEN] = "";
   char before[TEXT_LEN] = "";   // the title before the request
+  bool was_playing = false;     // it played already before the request
   uint32_t since = 0;
 };
 
@@ -369,14 +370,22 @@ inline void start_pending(Pending &w, const Player &p, uint32_t now) {
   w.active = true;
   copy(w.entity, sizeof(w.entity), p.entity);
   copy(w.before, sizeof(w.before), p.title);
+  w.was_playing = p.state == State::PLAYING || p.state == State::BUFFERING;
   w.since = now;
+}
+
+// Whether a player that plays now plays what was asked: another title, a player that was silent before, or the same
+// title from its beginning (an album played again starts with the track that was on).
+inline bool started(const Pending &w, const Player &p, uint32_t now) {
+  if (p.state != State::PLAYING && p.state != State::BUFFERING) return false;
+  if (!w.was_playing || strcmp(p.title, w.before) != 0) return true;
+  const int32_t at = elapsed(p, now);
+  return at >= 0 && now >= w.since && static_cast<uint32_t>(at) <= now - w.since;
 }
 
 inline Outcome check_pending(const Pending &w, const Player *p, uint32_t now) {
   if (!w.active) return Outcome::STARTED;
-  if (p && strcmp(p->entity, w.entity) == 0 && (p->state == State::PLAYING || p->state == State::BUFFERING) &&
-      strcmp(p->title, w.before) != 0)
-    return Outcome::STARTED;
+  if (p && strcmp(p->entity, w.entity) == 0 && started(w, *p, now)) return Outcome::STARTED;
   if (w.since && now >= w.since + START_TIMEOUT_S) return Outcome::FAILED;
   if (p && strcmp(p->entity, w.entity) == 0 && !reachable(p->state)) return Outcome::FAILED;
   return Outcome::WAITING;

@@ -15,7 +15,7 @@
     "off": "Off",
     "idle": "Nothing playing",
     "not_sent": "Could not reach Home Assistant",
-    "not_started": "The playlist did not start",
+    "not_started": "Did not start",
     "starting": "Starting {name}",
     "too_large": "Too much to show: choose fewer players",
     "more": "More",
