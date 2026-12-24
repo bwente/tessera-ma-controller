@@ -391,4 +391,10 @@ inline Outcome check_pending(const Pending &w, const Player *p, uint32_t now) {
   return Outcome::WAITING;
 }
 
+// The words for a playlist that did not start, as a key of the translations. A speaker often has an entity of its own
+// integration beside Music Assistant's, by the same name: that one never plays a playlist, so say which mistake it is.
+inline const char *failure_key(const Player *p) {
+  return p && reachable(p->state) && !p->music_assistant ? "not_music_assistant" : "not_started";
+}
+
 }  // namespace esphome::ma_controller::logic

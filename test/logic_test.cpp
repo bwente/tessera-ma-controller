@@ -335,6 +335,14 @@ static void test_pending_start() {
   r.position = 0;
   r.position_at = 103;
   CHECK(check_pending(w, &r, 105) == Outcome::STARTED);
+  // A speaker's own entity, not Music Assistant's, has other words.
+  CHECK(!strcmp(failure_key(&r), "not_music_assistant"));
+  r.music_assistant = true;
+  CHECK(!strcmp(failure_key(&r), "not_started"));
+  r.music_assistant = false;
+  r.state = State::UNAVAILABLE;
+  CHECK(!strcmp(failure_key(&r), "not_started"));   // an unavailable player shows no attributes to tell by
+  CHECK(!strcmp(failure_key(nullptr), "not_started"));
   // The player went away meanwhile: failed at once.
   q.state = State::UNAVAILABLE;
   CHECK(check_pending(w, &q, 101) == Outcome::FAILED);

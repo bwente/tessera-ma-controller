@@ -17,7 +17,9 @@ one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant,
 3. Add the plugin to a screen. The screen builds once.
 4. In **Layout**, place the **Music Assistant player** tile from the library's Plugins group, at 3x2 or larger for
    the full set of keys.
-5. In the inspector, choose its player. Under **More players**, add up to five more to switch between.
+5. In the inspector, choose its player. When a speaker is in the list twice, one is its own integration's and the other
+   is Music Assistant's: choose Music Assistant's, since only that one starts playlists. If you chose the other, a
+   playlist does not start and the tile says "Not Music Assistant". Under **More players**, add up to five more to switch between.
 6. Optional: under **Playlist 1** to **Playlist 4**, give each playlist a label, its Music Assistant URI and an icon
    from the list (below).
 7. Optional: place **Music Assistant playlist** tiles for the playlists you start most, each with a label, a URI and

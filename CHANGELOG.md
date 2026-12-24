@@ -8,6 +8,7 @@
   available. A player you chose stays chosen.
 - A faded key does nothing when tapped. Volume + and - on a player that is off no longer set a very low volume.
 - Playing the album or playlist that is on already no longer says that it did not start.
+- A playlist sent to a player that is not Music Assistant's now says "Not Music Assistant".
 - Less memory for each controller, which matters most on the CYD, and the memory the editor counts is now the real use.
 
 ## 0.1.0

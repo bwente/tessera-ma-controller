@@ -162,7 +162,7 @@ class ControllerTile : public tessera::Tile {
         pending_.active = false;
       } else if (o == Outcome::FAILED) {
         pending_.active = false;
-        notice(plugin_->text("not_started"));
+        notice(plugin_->text(failure_key(p)));
       }
     }
     if (notice_[0] && now_ >= notice_until_) notice_[0] = 0;
@@ -812,7 +812,7 @@ class PlaylistTile : public tessera::Tile {
       const Outcome o = check_pending(pending_, player_.entity[0] ? &player_ : nullptr, now_);
       if (o == Outcome::FAILED && player_.entity[0]) {
         pending_.active = false;
-        notice(plugin_->text("not_started"));
+        notice(plugin_->text(failure_key(&player_)));
       } else if (o == Outcome::STARTED || (!player_.entity[0] && now_ >= pending_.since + 4)) {
         pending_.active = false;   // following another tile's player, the start shows on that tile
       }
