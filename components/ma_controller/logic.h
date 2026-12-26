@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 namespace esphome::ma_controller::logic {
 
@@ -352,6 +353,47 @@ inline bool play_request(const Playlist &p, const char *entity, PlayRequest &out
   out.media_type = media_type_of(p.uri);
   return true;
 }
+
+// ---- the party's join link ----
+
+// Music Assistant's party plugin makes a link guests open to add songs. Home Assistant has it in an entity the person
+// sets up (README.md, "Party mode"): the link while guests may join, "off" while they may not.
+constexpr int LINK_LEN = 160;   // the app cuts an entity's state at 160 bytes
+
+enum class Party : uint8_t {
+  NOT_SET,      // no entity chosen in the editor
+  UNAVAILABLE,  // Home Assistant has no value for it: Music Assistant is away
+  INVALID,      // a value that is no link, or one cut short
+  OFF,
+  ON,
+};
+
+// What the entity's state says; `link` gets the address, "" unless the party is on. `state` nullptr: not sent.
+inline Party parse_party(const char *state, char (&link)[LINK_LEN]) {
+  link[0] = 0;
+  if (!state || !strcmp(state, "unavailable")) return Party::UNAVAILABLE;
+  for (const char *off : {"", "off", "unknown", "None", "none", "null"})
+    if (!strcmp(state, off)) return Party::OFF;
+  if (strncmp(state, "http://", 7) != 0 && strncmp(state, "https://", 8) != 0) return Party::INVALID;
+  const size_t n = strlen(state);
+  if (n >= sizeof(link)) return Party::INVALID;
+  // A cut text ends in an ellipsis, which is not ASCII: half a link would only send guests nowhere.
+  for (size_t i = 0; i < n; ++i)
+    if (state[i] <= ' ' || state[i] > '~') return Party::INVALID;
+  copy(link, sizeof(link), state);
+  return Party::ON;
+}
+
+// Pixels of one module of the QR code of `length` bytes in a square of `side` pixels, as LVGL draws it (error
+// correction M, the smallest version that holds the text); 0 when it does not fit.
+inline int qr_module_px(size_t length, int side) {
+  constexpr int BYTES[] = {14, 26, 42, 62, 84, 106, 122, 152, 180};   // versions 1 to 9
+  for (int v = 0; v < 9; ++v)
+    if (length <= static_cast<size_t>(BYTES[v])) return side > 0 ? side / (21 + 4 * v) : 0;
+  return 0;
+}
+// A module of one pixel is too fine for a phone's camera.
+constexpr int QR_MIN_MODULE_PX = 2;
 
 // ---- a command on its way ----
 

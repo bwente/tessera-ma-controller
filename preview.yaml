@@ -38,8 +38,25 @@ tiles:
     name: Radio
     options: { label: Radio, uri: "library://radio/5", icon: radio }
     sizes: [1x1]
+  - tile: party
+    name: Party
+    options: { link: sensor.music_assistant_party_link }
+    sizes: [1x1, 2x1, 2x2, 3x2, full]
+  - tile: party
+    name: Party off
+    options: { link: sensor.party_link_off }
+    sizes: [1x1, 2x2]
+  - tile: party
+    name: Party not set
+    sizes: [2x1]
 
 states:
+  sensor.music_assistant_party_link:
+    state: "https://app.music-assistant.io/?remote_id=EXAMPLE0EXAMPLE0EXAMPLE0EX&join=EXAMPL"
+    attributes: { friendly_name: Music Assistant party link }
+  sensor.party_link_off:
+    state: "off"
+    attributes: { friendly_name: Music Assistant party link }
   media_player.living_room:
     state: playing
     attributes:

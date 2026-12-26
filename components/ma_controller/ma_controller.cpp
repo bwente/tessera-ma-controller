@@ -15,7 +15,8 @@ using namespace logic;
 // Icons of Tessera's set (screen_manager/app/tile_icons.py).
 constexpr uint32_t ICON_PLAY = 0xF040A, ICON_PAUSE = 0xF03E4, ICON_NEXT = 0xF04AD, ICON_PREVIOUS = 0xF04AE,
                    ICON_VOLUME_UP = 0xF075D, ICON_VOLUME_DOWN = 0xF075E, ICON_MUTED = 0xF0581, ICON_SPEAKER = 0xF04C3,
-                   ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425, ICON_MUSIC = 0xF075A;
+                   ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425, ICON_MUSIC = 0xF075A,
+                   ICON_PARTY = 0xF1056;
 
 // The option ids of the players beside the tile's own, in order (the manifest's options player_2 .. player_6).
 constexpr const char *EXTRA_OPTIONS[MAX_PLAYERS - 1] = {"player_2", "player_3", "player_4", "player_5", "player_6"};
@@ -888,6 +889,212 @@ class PlaylistTile : public tessera::Tile {
   lv_obj_t *icon_ = nullptr, *name_ = nullptr, *sub_ = nullptr;
 };
 
+// ---- the party's QR code ----
+
+// The state of a party tile's entity in what the app sends the tile (and the card opened from it).
+Party read_party(JsonObjectConst data, char (&link)[LINK_LEN]) {
+  JsonObjectConst e = data["entities"]["link"];
+  return parse_party(e["state"] | static_cast<const char *>(nullptr), link);
+}
+
+// The words for each state: a title and a line under it.
+struct PartyWords {
+  const char *title, *line;
+};
+PartyWords party_words(Party p) {
+  switch (p) {
+    case Party::NOT_SET: return {"party_not_set", "party_not_set_hint"};
+    case Party::UNAVAILABLE: return {"party_unavailable", "party_unavailable_hint"};
+    case Party::INVALID: return {"party_invalid", "party_invalid_hint"};
+    case Party::OFF: return {"party_off", "party_off_hint"};
+    default: return {"party_on", "party_scan"};
+  }
+}
+
+// A QR code on a white square, whose edge is the quiet zone a phone's camera needs. LVGL's QR code is in the firmware
+// only where Tessera builds it in (every board with the Wi-Fi fallback hotspot); elsewhere nothing is made or shown.
+class QrCode {
+ public:
+  void create(lv_obj_t *parent, int x, int y, int side) {
+#if LV_USE_QRCODE
+    const int zone = side / 10;
+    code_side_ = side - 2 * zone;
+    if (code_side_ < 21) return;
+    ground_ = ui::block(parent, theme::QR_LIGHT);
+    lv_obj_set_size(ground_, side, side);
+    lv_obj_set_pos(ground_, x, y);
+    code_ = lv_qrcode_create(ground_);
+    lv_obj_remove_flag(code_, LV_OBJ_FLAG_CLICKABLE);
+    lv_qrcode_set_dark_color(code_, theme::color(theme::QR_DARK));
+    lv_qrcode_set_light_color(code_, theme::color(theme::QR_LIGHT));
+    lv_qrcode_set_size(code_, code_side_);
+    lv_obj_set_pos(code_, zone, zone);
+    show(ground_, false);
+#endif
+  }
+
+  // Shows the code of `link`, or nothing for "". False when no code a camera can read is on the glass.
+  bool set(const char *link) {
+    if (!code_) return false;
+    if (strcmp(link, link_) != 0) {
+      copy(link_, sizeof(link_), link);
+      drawn_ = false;
+#if LV_USE_QRCODE
+      const size_t n = strlen(link);
+      if (n && qr_module_px(n, code_side_) >= QR_MIN_MODULE_PX)
+        drawn_ = lv_qrcode_update(code_, link, n) == LV_RESULT_OK;
+#endif
+      show(ground_, drawn_);
+    }
+    return drawn_;
+  }
+
+  void recolor() {
+    if (ground_) ui::set_fill(ground_, Tone::NORMAL, theme::QR_LIGHT);
+  }
+
+  static constexpr bool built_in() {
+#if LV_USE_QRCODE
+    return true;
+#else
+    return false;
+#endif
+  }
+
+ private:
+  lv_obj_t *ground_ = nullptr, *code_ = nullptr;
+  int code_side_ = 0;
+  bool drawn_ = false;
+  char link_[LINK_LEN] = "";
+};
+
+// The party tile: the QR code guests scan while Music Assistant's party mode lets them in, and a word when it does not.
+// A tile too small for a code says that the party is on; a tap opens the code on a card.
+class PartyTile : public tessera::Tile {
+ public:
+  explicit PartyTile(MaController *plugin) : plugin_(plugin) {}
+
+  void create(const tessera::TileContext &c) override {
+    tile_ = c.tile;
+    chosen_ = (c.options["link"] | "")[0] != 0;
+    party_ = chosen_ ? Party::UNAVAILABLE : Party::NOT_SET;
+    const int W = c.width, H = c.height, gap = ui::px(6);
+    const int ih = ui::line_height(Font::ICON), th = ui::line_height(Font::TITLE), bh = ui::line_height(Font::BODY);
+    // The code: beside its words on a wide tile, over one line of them on another, at most 45 mm (a code's pixels take
+    // memory, and a phone reads that from across a table).
+    const int beside = std::min(H, ui::mm(45)), over = std::min({W, H - bh - gap, ui::mm(45)});
+    const bool wide = W - beside >= ui::mm(25);
+    const int side = wide ? beside : over;
+    if (side >= ui::mm(18)) {
+      const int top = wide ? (H - side) / 2 : (H - side - gap - bh) / 2;
+      qr_.create(c.parent, wide ? 0 : (W - side) / 2, top, side);
+      const int x = wide ? side + 2 * gap : 0, w = W - x;
+      if (wide) {
+        join_ = ui::label(c.parent, Font::TITLE, theme::INK);
+        lv_obj_set_width(join_, w);
+        lv_obj_set_pos(join_, x, (H - th - bh) / 2);
+        ui::marquee(join_);
+      }
+      scan_ = ui::label(c.parent, Font::BODY, theme::MUTED);
+      lv_obj_set_width(scan_, w);
+      lv_obj_set_pos(scan_, x, wide ? (H - th - bh) / 2 + th : top + side + gap);
+      if (!wide) lv_obj_set_style_text_align(scan_, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    // The words where there is no code.
+    icon_ = ui::label(c.parent, Font::ICON, theme::MUTED);
+    title_ = ui::label(c.parent, Font::TITLE, theme::INK);
+    line_ = ui::label(c.parent, Font::BODY, theme::MUTED);
+    const bool stacked = H >= ih + th + bh + 2 * gap;
+    const int x = stacked ? 0 : ih + gap, y = stacked ? (H - (ih + th + bh + gap)) / 2 + ih + gap : (H - (th + bh)) / 2;
+    lv_obj_set_pos(icon_, 0, stacked ? y - ih - gap : (H - ih) / 2);
+    lv_obj_set_width(title_, std::max(1, W - x));
+    lv_obj_set_pos(title_, x, y);
+    lv_obj_set_width(line_, std::max(1, W - x));
+    lv_obj_set_pos(line_, x, y + th);
+    ui::marquee(title_);
+    ui::set_text(icon_, ui::icon(ICON_PARTY));
+    paint();
+  }
+
+  void on_state(JsonObjectConst data) override {
+    if (chosen_) party_ = read_party(data, link_);
+    paint();
+  }
+
+  void on_theme() override {
+    qr_.recolor();
+    if (join_) ui::set_color(join_, theme::INK);
+    if (scan_) ui::set_color(scan_, theme::MUTED);
+    ui::set_color(title_, theme::INK);
+    ui::set_color(line_, theme::MUTED);
+    paint();
+  }
+
+  void on_tap() override {
+    if (party_ == Party::ON && QrCode::built_in())
+      tessera::open_card(plugin_->plugin_id(), "party", "", tile_, plugin_->text("party_on"));
+  }
+
+ private:
+  void paint() {
+    const bool code = qr_.set(link_);
+    show(join_, code);
+    show(scan_, code);
+    show(icon_, !code);
+    show(title_, !code);
+    show(line_, !code);
+    const PartyWords words = party_words(party_);
+    if (join_) ui::set_text(join_, plugin_->text("party_on"));
+    if (scan_) ui::set_text(scan_, plugin_->text("party_scan"));
+    ui::set_text(title_, plugin_->text(party_ == Party::ON && !QrCode::built_in() ? "party_is_on" : words.title));
+    ui::set_text(line_, plugin_->text(party_ != Party::ON ? words.line
+                                      : QrCode::built_in() ? "party_tap" : "party_no_qr"));
+    ui::set_color(icon_, party_ == Party::ON ? theme::ACCENT : theme::MUTED);
+  }
+
+  MaController *plugin_;
+  int tile_ = -1;
+  bool chosen_ = false;
+  Party party_ = Party::NOT_SET;
+  char link_[LINK_LEN] = "";
+  QrCode qr_;
+  lv_obj_t *join_ = nullptr, *scan_ = nullptr, *icon_ = nullptr, *title_ = nullptr, *line_ = nullptr;
+};
+
+// The same code as large as the glass allows, opened by a tap on the tile. It follows the tile: when the party ends
+// while it is open, the code goes.
+class PartyCard : public tessera::Card {
+ public:
+  explicit PartyCard(MaController *plugin) : plugin_(plugin) {}
+
+  void open(const tessera::CardContext &c) override {
+    const int gap = ui::px(8), bh = ui::line_height(Font::BODY_LARGE);
+    const int side = std::min({c.width, c.height - gap - bh, ui::mm(60)}), top = (c.height - side - gap - bh) / 2;
+    qr_.create(c.parent, (c.width - side) / 2, top, side);
+    words_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
+    lv_obj_set_width(words_, c.width);
+    lv_obj_set_style_text_align(words_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(words_, 0, top + side + gap);
+  }
+
+  void on_state(JsonObjectConst data) override {
+    char link[LINK_LEN];
+    const Party party = read_party(data, link);
+    const bool code = qr_.set(link);
+    ui::set_text(words_, plugin_->text(code ? "party_scan" : party == Party::ON ? "party_no_qr" : party_words(party).title));
+  }
+
+  void on_theme() override {
+    qr_.recolor();
+    ui::set_color(words_, theme::MUTED);
+  }
+
+ private:
+  MaController *plugin_;
+  QrCode qr_;
+  lv_obj_t *words_ = nullptr;
+};
+
 // ---- the plugin ----
 
 Shelf *MaController::shelf(int tile) {
@@ -931,8 +1138,10 @@ bool MaController::player_reachable(const char *entity) const {
 void MaController::setup() {
   add_tile("controller", [this]() { return new ControllerTile(this); });
   add_tile("playlist", [this]() { return new PlaylistTile(this); });
+  add_tile("party", [this]() { return new PartyTile(this); });
   add_card("players", [this]() { return new ListCard(this, ListCard::PLAYERS); });
   add_card("playlists", [this]() { return new ListCard(this, ListCard::PLAYLISTS); });
+  add_card("party", [this]() { return new PartyCard(this); });
 }
 
 }  // namespace esphome::ma_controller

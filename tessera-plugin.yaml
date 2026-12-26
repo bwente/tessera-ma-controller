@@ -4,7 +4,7 @@
 # keys Home Assistant's media_player actions, and a playlist music_assistant.play_media with its Music Assistant URI.
 # docs/MANIFEST.md of the plugins repository has every field.
 id: ma_controller
-version: 0.1.1
+version: 0.2.0
 # 0.31: tessera::wish on a tile (play and pause, the volume, the mute show at once); 0.30 ui::marquee; 0.17 cover:;
 # 0.15 options of kind entity.
 api: "0.31"
@@ -16,7 +16,7 @@ topics: [media]
 requires:
   esphome: 2026.6.2
 boards: any
-flash_kb: 14
+flash_kb: 17
 
 permissions:
   # Play and pause, the volume and the mute go through wish(), which sends these actions; previous, next and a
@@ -97,6 +97,19 @@ tiles:
           - { value: run, label: icon_run }
       - { id: player, kind: entity, domains: [media_player], attributes: [media_title, media_duration, media_position, media_position_updated_at, mass_player_type], label: player, hint: player_hint }
 
+  # Music Assistant's party mode: the QR code guests scan, while guest access is on.
+  - id: party
+    name: party_name
+    icon: party-popper
+    sizes: { min: 1x1, max: 3x3, full: true }
+    # Six labels and blocks and the link (1.2 KB), and the code's pixels, one bit each: at most 45 mm across.
+    memory: 12000
+    example: party_example
+    options:
+      # Not by its name alone: a person may have called the sensor something else, and the list can show every entity.
+      - { id: link, kind: entity, domains: [sensor, input_text], matches: [party_link], label: party_link, hint: party_link_hint }
+
 cards:
   - { id: players, name: players_card }
   - { id: playlists, name: playlists_card }
+  - { id: party, name: party_card }
