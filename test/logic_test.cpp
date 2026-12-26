@@ -4,6 +4,7 @@
 #include "ma_controller/logic.h"
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 using namespace esphome::ma_controller::logic;
 
@@ -375,6 +376,42 @@ static void test_new_track_cover() {
   CHECK(in_range);
 }
 
+// The party's link: shown only when it is whole, and only while guests may join.
+static void test_party_link() {
+  char link[LINK_LEN];
+  CHECK(parse_party("https://app.music-assistant.io/?remote_id=ABC&join=XYZ", link) == Party::ON);
+  CHECK(!strcmp(link, "https://app.music-assistant.io/?remote_id=ABC&join=XYZ"));
+  CHECK(parse_party("http://192.168.1.10:8095/?join=XYZ", link) == Party::ON);
+  for (const char *off : {"off", "", "unknown", "None"}) {
+    CHECK(parse_party(off, link) == Party::OFF);
+    CHECK(!link[0]);   // the last party's link does not stay
+  }
+  CHECK(parse_party("unavailable", link) == Party::UNAVAILABLE);
+  CHECK(parse_party(nullptr, link) == Party::UNAVAILABLE);
+  CHECK(parse_party("error", link) == Party::INVALID);
+  CHECK(parse_party("21.5", link) == Party::INVALID);
+  CHECK(parse_party("https://music.example/?join=AB\xE2\x80\xA6", link) == Party::INVALID);   // cut by the app
+  CHECK(!link[0]);
+  char longest[LINK_LEN + 1];
+  memset(longest, 'a', sizeof(longest));
+  memcpy(longest, "https://", 8);
+  longest[LINK_LEN - 1] = 0;
+  CHECK(parse_party(longest, link) == Party::ON);
+  longest[LINK_LEN - 1] = 'a';
+  longest[LINK_LEN] = 0;
+  CHECK(parse_party(longest, link) == Party::INVALID);
+}
+
+// The size of a module decides whether a tile shows the code or only says that there is one.
+static void test_qr_size() {
+  CHECK(qr_module_px(14, 21) == 1);     // version 1: 21 modules
+  CHECK(qr_module_px(15, 50) == 2);     // version 2: 25
+  CHECK(qr_module_px(78, 111) == 3);    // version 5: 37
+  CHECK(qr_module_px(LINK_LEN - 1, 105) == 1);   // version 9: 53
+  CHECK(qr_module_px(181, 1000) == 0);
+  CHECK(qr_module_px(10, 0) == 0);
+}
+
 int main() {
   test_player_filtering();
   test_fallback_is_no_choice();
@@ -386,6 +423,8 @@ int main() {
   test_restart_recovery();
   test_pending_start();
   test_new_track_cover();
+  test_party_link();
+  test_qr_size();
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

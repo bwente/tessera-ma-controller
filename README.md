@@ -5,7 +5,8 @@
 
 Control your Music Assistant players from a Tessera screen: the cover, the title, the artist and the time of what
 plays, large keys for previous, play or pause, next and the volume, a choice of speakers, and playlists that start with
-one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant, another screen) shows here too.
+one tap. A tile of its own shows the QR code of Music Assistant's party mode. Whatever changes elsewhere (the Music
+Assistant app, a voice assistant, another screen) shows here too.
 
 ## Set up
 
@@ -24,6 +25,7 @@ one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant,
    from the list (below).
 7. Optional: place **Music Assistant playlist** tiles for the playlists you start most, each with a label, a URI and
    an icon, and a player of its own or none.
+8. Optional: for the party mode's QR code, follow **Party mode** below.
 
 ## Example configuration
 
@@ -44,6 +46,52 @@ The entities and playlist numbers are examples: use your own. To find a URI, ope
 its menu (Copy URI), or read it from the address bar of Music Assistant's web app. The icon is a list to pick from:
 Playlist, Album, Artist, Radio, Podcast, Music, Heart, Star, Headphones, Party, Night and Running. For more than four
 playlists, place **Music Assistant playlist** tiles.
+
+## Party mode
+
+The **Music Assistant party** tile shows the QR code guests scan to add songs, while Music Assistant's party mode lets
+them in. Home Assistant's Music Assistant integration does not offer that link, so one REST sensor in Home Assistant
+asks Music Assistant (2.8 or newer) for it:
+
+1. In Music Assistant, open the **Party** plugin in the settings and turn on **Enable Guest Access via QR Code** when
+   guests may join. Turning it off ends the party.
+2. In Music Assistant, make a long-lived access token in your user profile. Put it in Home Assistant's `secrets.yaml`,
+   with the word Bearer before it: `music_assistant_bearer: "Bearer eyJ..."`.
+3. Add this to Home Assistant's `configuration.yaml`, with your Music Assistant's address, and restart Home Assistant:
+
+   ```yaml
+   sensor:
+     - platform: rest
+       name: Music Assistant party link
+       unique_id: music_assistant_party_link
+       resource: http://192.168.1.10:8095/api
+       method: POST
+       headers:
+         Authorization: !secret music_assistant_bearer
+         Content-Type: application/json
+       payload: '{"message_id": "party", "command": "party/url"}'
+       scan_interval: 30
+       value_template: >-
+         {% set answer = value_json | default('error') %}
+         {% if answer is none or (answer is mapping and answer.error_code | default(0) == 12) %}off
+         {% elif answer is string %}{{ answer }}
+         {% else %}error{% endif %}
+   ```
+
+4. In **Layout**, place the **Music Assistant party** tile, at 2x2 or larger for the code on the tile itself, and
+   choose the sensor under **Party link**.
+
+The sensor holds the link while guests may join, and `off` while they may not (also when the Party plugin itself is
+off). The tile follows within about 30 seconds. On a tile too small for a code, a tap opens it on a card.
+
+- Anyone who can see the code can join, and the sensor's history in Home Assistant keeps old links. A link stops
+  working when you end the party, or after the party duration set in Music Assistant (8 hours by default).
+- With remote access or an external address set up in Music Assistant, the link works from anywhere. Otherwise guests
+  must be on your network.
+- The token stays in Home Assistant. The screen gets only the link.
+- The CYD and other boards with 4 MB of flash have no QR code in their firmware: there the tile only says whether the
+  party is on.
+- "Not a party link" on the tile means that the sensor holds something else, such as `error`: check the address and the token.
 
 ## How it works
 
@@ -102,7 +150,7 @@ playlists, place **Music Assistant playlist** tiles.
   4-inch (480x480), the Waveshare 4.3-inch in portrait and the 10-inch JC8012P4A1. The tile lays itself out from its
   size, so it fills its place on each of them, small or large.
 - On a real screen: the Guition 4-inch panel, with Home Assistant and Music Assistant (playback, keys, covers and
-  playlists).
+  playlists). The party tile has not been on a real screen yet.
 
 ## Development
 

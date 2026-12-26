@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+- A new tile, Music Assistant party: while Music Assistant's party mode lets guests in, it shows the QR code they scan
+  to add songs. A tap shows the code larger. When guest access is off, the tile says so.
+- It needs a sensor in Home Assistant that holds the party's link, since Home Assistant's Music Assistant integration
+  has none: "Party mode" in the README has the lines to paste.
+- The CYD and other boards with 4 MB of flash have no QR code in their firmware; there the tile only says whether the
+  party is on.
+
 ## 0.1.1
 - A playlist tile without a player of its own no longer changes rooms by itself: it plays on the player a person last
   chose on a controller. Before anyone chose, it plays on the controller's player, and asks you to choose when the
