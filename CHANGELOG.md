@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+- Full-bleed takeover layout when the controller is the whole page: the cover fills the glass behind the top bar and
+  page dots, with dark scrims, a player selector, favourite heart, title/artist, draggable seek bar, mute key and
+  draggable volume slider, playlist row and shuffle / previous / play / next / repeat keys. The compact card layout
+  stays when takeover is off or the tile is not the whole page.
+- Repeat cycles off, all and one (`Wish::REPEAT`); the Players card adds a queue key per row that transfers the
+  queue to that player (`music_assistant.transfer_queue`) and a +/− key to add or remove the player to/from the tile's
+  own group player (`media_player.join` / `media_player.unjoin`).
+- Idle album art: `art_after` seconds without a touch while the tile's own player is playing presses the screen's
+  Sleep button (`sleep_button`) so Tessera's screensaver shows the full-screen cover. Off by default (0).
+
 ## 0.1.1
 - A playlist tile without a player of its own no longer changes rooms by itself: it plays on the player a person last
   chose on a controller. Before anyone chose, it plays on the controller's player, and asks you to choose when the

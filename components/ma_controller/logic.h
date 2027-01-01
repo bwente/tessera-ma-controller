@@ -19,8 +19,8 @@ constexpr uint32_t START_TIMEOUT_S = 15;
 constexpr uint32_t NOTICE_S = 6;
 
 // Home Assistant's MediaPlayerEntityFeature bits the keys need.
-constexpr uint32_t F_PAUSE = 1, F_VOLUME_SET = 4, F_VOLUME_MUTE = 8, F_PREVIOUS = 16, F_NEXT = 32,
-                   F_PLAY = 16384, F_SHUFFLE = 32768;
+constexpr uint32_t F_PAUSE = 1, F_SEEK = 2, F_VOLUME_SET = 4, F_VOLUME_MUTE = 8, F_PREVIOUS = 16, F_NEXT = 32,
+                   F_PLAY = 16384, F_SHUFFLE = 32768, F_REPEAT = 262144;
 
 enum class State : uint8_t { MISSING, UNAVAILABLE, UNKNOWN, OFF, IDLE, PAUSED, PLAYING, BUFFERING };
 
@@ -56,7 +56,10 @@ struct Player {
   int volume = -1;             // percent, -1 unknown
   bool muted = false;
   bool shuffle = false;        // Music Assistant's queue plays in shuffled order
+  char repeat[8] = "off";      // "off", "all" or "one"
   bool music_assistant = false;  // the entity has Music Assistant's attribute mass_player_type
+  bool is_group = false;       // mass_player_type == "group"
+  bool in_group = false;       // member of the tile's own group player (group_members)
 };
 
 // The players a tile was given, in the order of its options, each entity once.
@@ -178,7 +181,7 @@ inline bool can_command(Status s) {
   return s == Status::OFF || s == Status::IDLE || s == Status::PAUSED || s == Status::PLAYING;
 }
 
-enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, KEYS };
+enum KeyId : uint8_t { PREVIOUS, PLAY, NEXT, VOL_DOWN, VOL_UP, SHUFFLE, REPEAT, FAVOURITE, KEYS };
 
 // Whether the volume keys take the sound back first: a muted player that can be unmuted.
 inline bool unmutes(const Player &p) { return p.muted && (p.features & F_VOLUME_MUTE); }
@@ -194,6 +197,8 @@ inline bool key_enabled(KeyId key, Status s, const Player &p) {
     case VOL_DOWN:
     case VOL_UP: return unmutes(p) || ((p.features & F_VOLUME_SET) && p.volume >= 0);
     case SHUFFLE: return p.features & F_SHUFFLE;
+    case REPEAT: return p.features & F_REPEAT;
+    case FAVOURITE: return s == Status::PLAYING || s == Status::PAUSED;
     default: return false;
   }
 }

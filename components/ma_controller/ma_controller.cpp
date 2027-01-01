@@ -15,7 +15,9 @@ using namespace logic;
 // Icons of Tessera's set (screen_manager/app/tile_icons.py).
 constexpr uint32_t ICON_PLAY = 0xF040A, ICON_PAUSE = 0xF03E4, ICON_NEXT = 0xF04AD, ICON_PREVIOUS = 0xF04AE,
                    ICON_VOLUME_UP = 0xF075D, ICON_VOLUME_DOWN = 0xF075E, ICON_MUTED = 0xF0581, ICON_SPEAKER = 0xF04C3,
-                   ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425, ICON_MUSIC = 0xF075A;
+                   ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425,
+                   ICON_MUSIC = 0xF075A, ICON_REPEAT = 0xF0456, ICON_REPEAT_ONCE = 0xF0458, ICON_HEART = 0xF02D1,
+                   ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374;
 
 // The option ids of the players beside the tile's own, in order (the manifest's options player_2 .. player_6).
 constexpr const char *EXTRA_OPTIONS[MAX_PLAYERS - 1] = {"player_2", "player_3", "player_4", "player_5", "player_6"};
@@ -38,7 +40,11 @@ void read_player(JsonObjectConst e, Player &p) {
   p.volume = a["volume_level"].is<float>() ? static_cast<int>(a["volume_level"].as<float>() * 100.0f + 0.5f) : -1;
   p.muted = a["is_volume_muted"] | false;
   p.shuffle = a["shuffle"] | false;
-  p.music_assistant = !a["mass_player_type"].isNull();
+  copy(p.repeat, sizeof(p.repeat), a["repeat"] | "off");
+  if (!p.repeat[0]) copy(p.repeat, sizeof(p.repeat), "off");
+  const char *kind = a["mass_player_type"] | "";
+  p.music_assistant = kind[0] != 0;
+  p.is_group = strcmp(kind, "group") == 0;
 }
 
 // A key: a rounded block with an icon or a word, and where it stands in the tile's own pixels (LVGL reads 0 until it
@@ -110,6 +116,8 @@ class ControllerTile : public tessera::Tile {
     roster.add(c.entity ? c.entity : "");
     for (int i = 0; i < MAX_PLAYERS - 1; ++i) option_slot_[i] = roster.add(c.options[EXTRA_OPTIONS[i]] | "");
     own_ = c.entity && *c.entity ? 0 : -1;
+    shelf_->own = own_;
+    plugin_->set_art_timer(c.options["art_after"] | 0, c.options["sleep_button"] | "");
     // The playlists: slots 1 to 4, each a label, a URI and an icon; a slot without a URI is left out.
     int &count = shelf_->playlists;
     count = 0;
@@ -122,7 +130,10 @@ class ControllerTile : public tessera::Tile {
       if (parse_playlist(line, shelf_->playlist[count])) ++count;
     }
     shelf_->version++;
-    layout(c.parent);
+    if (c.backdrop)
+      layout_takeover(c);
+    else
+      layout(c.parent);
   }
 
   void on_state(JsonObjectConst data) override {
@@ -139,6 +150,19 @@ class ControllerTile : public tessera::Tile {
       if (option_slot_[i] < 0 || option_slot_[i] == own_) continue;
       JsonObjectConst e = entities[EXTRA_OPTIONS[i]];
       if (!e.isNull() && !e["state"].isNull()) read_player(e, roster.players[option_slot_[i]]);
+    }
+    // Which configured players are members of the tile's own group player (all_players when the tile is fixed on it).
+    for (int i = 0; i < roster.count; ++i) roster.players[i].in_group = false;
+    if (own_ >= 0 && roster.players[own_].is_group) {
+      JsonArrayConst members = data["attributes"]["group_members"];
+      if (!members.isNull()) {
+        for (JsonVariantConst m : members) {
+          const char *member = m.as<const char *>();
+          if (!member) continue;
+          for (int i = 0; i < roster.count; ++i)
+            if (!strcmp(roster.players[i].entity, member)) roster.players[i].in_group = true;
+        }
+      }
     }
     too_large_ = std::string(data["wait"] | "") == "too_large";
     settle();
@@ -175,6 +199,7 @@ class ControllerTile : public tessera::Tile {
   }
 
   bool tap_repeats() override {
+    if (takeover_) return false;
     const tessera::Point p = tessera::tap_point();
     return (keys_[VOL_DOWN].hit(p, slack()) && enabled(VOL_DOWN)) || (keys_[VOL_UP].hit(p, slack()) && enabled(VOL_UP));
   }
@@ -182,6 +207,19 @@ class ControllerTile : public tessera::Tile {
   void on_tap() override {
     const tessera::Point p = tessera::tap_point();
     const int s = slack();
+    if (takeover_) {
+      if (p.y >= seek_y_ && p.y < seek_y_ + row_h_) return;
+      if (p.y >= vol_y_ && p.y < vol_y_ + row_h_ && p.x >= vol_x_ && p.x < vol_x_ + vol_w_) return;
+    }
+    if (mute_key_.hit(p, s)) {
+      const Status st = status();
+      const Player *pl = selected_ >= 0 ? &shelf_->roster.players[selected_] : nullptr;
+      if (pl && can_command(st) && (pl->features & F_VOLUME_MUTE)) {
+        if (!tessera::wish(pl->entity, tessera::Wish::MUTED, pl->muted ? "0" : "1"))
+          notice(plugin_->text("not_sent"));
+      }
+      return;
+    }
     for (int i = 0; i < KEYS; ++i)
       if (keys_[i].hit(p, s)) return press(static_cast<KeyId>(i));
     for (int i = 0; i < shown_playlists_; ++i)
@@ -199,6 +237,98 @@ class ControllerTile : public tessera::Tile {
     if (place == art_) {
       art_shown_ = state == tessera::PictureState::SHOWN;
       paint();
+    } else if (place == bg_) {
+      bg_shown_ = state == tessera::PictureState::SHOWN;
+      paint();
+    }
+  }
+
+  void on_drag(const tessera::Drag &drag) override {
+    if (!takeover_) return;
+    Roster &roster = shelf_->roster;
+    const Status s = status();
+    const Player *p = selected_ >= 0 ? &roster.players[selected_] : nullptr;
+    if (drag.part == seek_hit_) {
+      if (!(p && can_command(s) && (p->features & F_SEEK) && p->duration > 0 && seek_w_ > 0)) {
+        seek_drag_ = false;
+        seek_preview_ = -1;
+        paint();
+        return;
+      }
+      auto value_at = [&](int x) -> int32_t {
+        x = std::max(0, std::min(x, seek_w_));
+        return static_cast<int32_t>((static_cast<int64_t>(p->duration) * x + seek_w_ / 2) / seek_w_);
+      };
+      if (drag.phase == tessera::Drag::DOWN) {
+        seek_drag_ = true;
+        seek_preview_ = value_at(drag.at.x);
+        paint();
+      } else if (drag.phase == tessera::Drag::MOVE) {
+        if (!seek_drag_) return;
+        seek_preview_ = value_at(drag.at.x);
+        ui::detent(drag, seek_preview_, 0, p->duration);
+        paint();
+      } else if (drag.phase == tessera::Drag::UP) {
+        const int32_t target = value_at(drag.at.x);
+        seek_drag_ = false;
+        seek_preview_ = -1;
+        JsonDocument d;
+        d["seek_position"] = target;
+        if (!tessera::action("media_player.media_seek", p->entity, d.as<JsonVariantConst>())) {
+          notice(plugin_->text("not_sent"));
+        } else {
+          Player &pl = roster.players[selected_];
+          pl.position = target;
+          pl.position_at = now_ ? now_ : tessera::epoch();
+        }
+        paint();
+      } else if (drag.phase == tessera::Drag::LOST) {
+        seek_drag_ = false;
+        seek_preview_ = -1;
+        paint();
+      }
+      return;
+    }
+    if (drag.part == vol_hit_) {
+      if (!(p && can_command(s) && (p->features & F_VOLUME_SET) && p->volume >= 0 && vol_w_ > 0)) {
+        vol_drag_ = false;
+        vol_preview_ = -1;
+        paint();
+        return;
+      }
+      auto pct_at = [&](int x) -> int {
+        x = std::max(0, std::min(x, vol_w_));
+        return (x * 100 + vol_w_ / 2) / vol_w_;
+      };
+      if (drag.phase == tessera::Drag::DOWN) {
+        vol_drag_ = true;
+        vol_preview_ = pct_at(drag.at.x);
+        paint();
+      } else if (drag.phase == tessera::Drag::MOVE) {
+        if (!vol_drag_) return;
+        vol_preview_ = pct_at(drag.at.x);
+        ui::detent(drag, vol_preview_, 0, 100);
+        paint();
+      } else if (drag.phase == tessera::Drag::UP) {
+        const int pct = pct_at(drag.at.x);
+        vol_drag_ = false;
+        vol_preview_ = -1;
+        bool sent = true;
+        if (p->muted) sent = tessera::wish(p->entity, tessera::Wish::MUTED, "0");
+        sent = tessera::wish(p->entity, tessera::Wish::VOLUME, std::to_string(pct)) && sent;
+        if (!sent) {
+          notice(plugin_->text("not_sent"));
+        } else {
+          Player &pl = roster.players[selected_];
+          pl.volume = pct;
+          pl.muted = false;
+        }
+        paint();
+      } else if (drag.phase == tessera::Drag::LOST) {
+        vol_drag_ = false;
+        vol_preview_ = -1;
+        paint();
+      }
     }
   }
 
@@ -222,6 +352,17 @@ class ControllerTile : public tessera::Tile {
     if (art_icon_) lv_obj_set_pos(art_icon_, 0, (h - ui::line_height(Font::ICON)) / 2);
   }
   const char *selected_entity() const { return selected_ >= 0 ? shelf_->roster.players[selected_].entity : ""; }
+
+  // The full-bleed cover gets the same new-track inset as the compact one, so the screen asks for each new cover.
+  void inset_for_bg(const Player &p) {
+    const uint32_t mark = track_mark(p);
+    if (mark == track_mark_) return;
+    track_mark_ = mark;
+    inset_ = next_inset(inset_, mark);
+    const int w = std::max(1, bg_w_ - inset_w(inset_)), h = std::max(1, bg_h_ - inset_h(inset_));
+    lv_obj_set_size(bg_, w, h);
+    lv_obj_set_pos(bg_, inset_w(inset_) / 2, inset_h(inset_) / 2);
+  }
 
   void layout(lv_obj_t *parent) {
     const int W = width_, H = height_, gap = ui::px(6);
@@ -371,6 +512,196 @@ class ControllerTile : public tessera::Tile {
     }
   }
 
+  // Full-bleed layout when the tile takes the page over (plugin API 0.38): the cover fills the glass behind
+  // the bars, dark scrims keep the overlay readable, and everything the finger touches lives in c.parent.
+  void layout_takeover(const tessera::TileContext &c) {
+    takeover_ = true;
+    const int W = width_, H = height_, gap = ui::px(6);
+    const Roster &roster = shelf_->roster;
+    const int body_h = ui::line_height(Font::BODY), large_h = ui::line_height(Font::BODY_LARGE);
+    const int key_h = std::min(ui::mm(10), std::max(ui::mm(8), H / 6));
+    const int row_h = std::min(ui::mm(9), std::max(ui::mm(8), H / 7));
+    const int top_h = std::min(ui::mm(8), std::max(ui::mm(7), H / 8));
+    const int track_h = ui::mm(2);
+    knob_ = ui::mm(3);
+
+    // Backdrop: cover art on the whole glass, then two dark scrims (all of it, and a deeper band at the foot).
+    if (c.backdrop) {
+      bg_w_ = c.backdrop.width;
+      bg_h_ = c.backdrop.height;
+      bg_ = ui::picture(c.backdrop.room, tessera::Placeholder::NONE);
+      lv_obj_set_pos(bg_, 0, 0);
+      lv_obj_set_size(bg_, bg_w_, bg_h_);
+      scrim_ = ui::block(c.backdrop.room, theme::TRACK);
+      lv_obj_set_pos(scrim_, 0, 0);
+      lv_obj_set_size(scrim_, bg_w_, bg_h_);
+      lv_obj_set_style_radius(scrim_, 0, 0);
+      lv_obj_set_style_bg_color(scrim_, ui::color(theme::SCRIM), 0);
+      lv_obj_set_style_bg_opa(scrim_, 84, 0);
+      const int foot = bg_h_ / 2;
+      scrim_bottom_ = ui::block(c.backdrop.room, theme::TRACK);
+      lv_obj_set_pos(scrim_bottom_, 0, bg_h_ - foot);
+      lv_obj_set_size(scrim_bottom_, bg_w_, foot);
+      lv_obj_set_style_radius(scrim_bottom_, 0, 0);
+      lv_obj_set_style_bg_color(scrim_bottom_, ui::color(theme::SCRIM), 0);
+      lv_obj_set_style_bg_opa(scrim_bottom_, 110, 0);
+    }
+
+    // Top row: player selector on the left, favourite heart on the right.
+    const int fav_size = top_h;
+    const int sel_w = std::min(W - fav_size - gap, ui::mm(roster.count > 1 ? 52 : 40));
+    if (sel_w > 0) {
+      selector_.block = ui::block(c.parent, theme::TRACK);
+      lv_obj_set_size(selector_.block, sel_w, top_h);
+      lv_obj_set_pos(selector_.block, 0, 0);
+      ui::takes_taps(selector_.block);
+      selector_.icon = ui::label(selector_.block, Font::ICON_SMALL, theme::INK);
+      const int ih = ui::line_height(Font::ICON_SMALL);
+      lv_obj_set_pos(selector_.icon, ui::px(12), (top_h - ih) / 2);
+      ui::set_text(selector_.icon, ui::icon(ICON_SPEAKER));
+      selector_.word = ui::label(selector_.block, Font::BODY, theme::INK);
+      const int wx = ui::px(12) + ih + ui::px(8);
+      lv_obj_set_width(selector_.word, std::max(1, sel_w - wx - ui::px(12)));
+      lv_obj_set_pos(selector_.word, wx, (top_h - body_h) / 2);
+      selector_.x = 0, selector_.y = 0, selector_.w = sel_w, selector_.h = top_h, selector_.shown = true;
+    }
+    keys_[FAVOURITE] = make_key(c.parent, theme::TRACK, W - fav_size, 0, fav_size, top_h, ICON_HEART, Font::ICON);
+
+    // Bottom stack, anchored at the safe area's foot.
+    int bottom = H;
+    const int keys_y = bottom - key_h;
+    bottom = keys_y - gap;
+    const int playlist_count = shelf_->playlists;
+    int row_y = -1;
+    if (playlist_count > 0 && bottom - row_h >= H * 45 / 100) {
+      row_y = bottom - row_h;
+      bottom = row_y - gap;
+    }
+    const int vol_y = bottom - row_h;
+    bottom = vol_y - gap;
+    const int seek_y = bottom - row_h;
+    bottom = seek_y - gap;
+    row_h_ = row_h;
+    seek_y_ = seek_y;
+    vol_y_ = vol_y;
+    vol_x_ = 0;  // set with the volume hit area below
+
+    // Title and artist sit just above the seek row, over the cover.
+    const int title_h = ui::line_height(Font::HEADLINE);
+    const int info_y = top_h + gap;
+    const int info_h = std::max(0, seek_y - gap - info_y);
+    title_ = ui::label(c.parent, Font::HEADLINE, theme::INK);
+    lv_obj_set_width(title_, W);
+    lv_obj_set_pos(title_, 0, info_y + std::max(0, info_h - title_h - large_h));
+    ui::marquee(title_);
+    line_ = ui::label(c.parent, Font::BODY_LARGE, theme::MUTED);
+    lv_obj_set_width(line_, W);
+    lv_obj_set_pos(line_, 0, info_y + std::max(0, info_h - large_h));
+
+    // Seek bar: a transparent touch area as tall as a finger, with the visible track, fill, knob and times inside.
+    seek_hit_ = ui::block(c.parent, theme::TRACK);
+    lv_obj_set_style_bg_opa(seek_hit_, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(seek_hit_, W, row_h);
+    lv_obj_set_pos(seek_hit_, 0, seek_y);
+    ui::takes_drag(seek_hit_, tessera::Drags::ACROSS);
+    seek_trk_y_ = ui::mm(1);
+    seek_track_ = ui::block(seek_hit_, theme::TRACK);
+    lv_obj_set_size(seek_track_, W, track_h);
+    lv_obj_set_pos(seek_track_, 0, seek_trk_y_);
+    lv_obj_set_style_radius(seek_track_, LV_RADIUS_CIRCLE, 0);
+    seek_fill_ = ui::block(seek_hit_, theme::ACCENT);
+    lv_obj_set_size(seek_fill_, 0, track_h);
+    lv_obj_set_pos(seek_fill_, 0, seek_trk_y_);
+    lv_obj_set_style_radius(seek_fill_, LV_RADIUS_CIRCLE, 0);
+    seek_knob_ = ui::block(seek_hit_, theme::INK);
+    lv_obj_set_size(seek_knob_, knob_, knob_);
+    lv_obj_set_style_radius(seek_knob_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_pos(seek_knob_, 0, seek_trk_y_ + (track_h - knob_) / 2);
+    seek_w_ = W;
+    const int time_y = seek_trk_y_ + track_h + ui::px(6);
+    seek_elapsed_ = ui::label(seek_hit_, Font::BODY, theme::MUTED);
+    lv_obj_set_pos(seek_elapsed_, 0, time_y);
+    seek_total_ = ui::label(seek_hit_, Font::BODY, theme::MUTED);
+    lv_obj_set_width(seek_total_, std::max(1, W / 3));
+    lv_obj_set_style_text_align(seek_total_, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(seek_total_, W - W / 3, time_y);
+
+    // Volume row: mute key, slider, percent.
+    const int msize = std::min(row_h, ui::mm(9));
+    mute_key_ = make_key(c.parent, theme::TRACK, 0, vol_y + (row_h - msize) / 2, msize, msize, ICON_VOLUME_UP, Font::ICON);
+    const int pct_w = std::max(ui::mm(10), ui::text_width("100%", Font::BODY) + ui::px(8));
+    const int vol_x = msize + gap;
+    vol_x_ = vol_x;
+    const int vw = std::max(1, W - vol_x - gap - pct_w);
+    vol_hit_ = ui::block(c.parent, theme::TRACK);
+    lv_obj_set_style_bg_opa(vol_hit_, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(vol_hit_, vw, row_h);
+    lv_obj_set_pos(vol_hit_, vol_x, vol_y);
+    ui::takes_drag(vol_hit_, tessera::Drags::ACROSS);
+    vol_trk_y_ = (row_h - track_h) / 2;
+    vol_track_ = ui::block(vol_hit_, theme::TRACK);
+    lv_obj_set_size(vol_track_, vw, track_h);
+    lv_obj_set_pos(vol_track_, 0, vol_trk_y_);
+    lv_obj_set_style_radius(vol_track_, LV_RADIUS_CIRCLE, 0);
+    vol_fill_ = ui::block(vol_hit_, theme::ACCENT);
+    lv_obj_set_size(vol_fill_, 0, track_h);
+    lv_obj_set_pos(vol_fill_, 0, vol_trk_y_);
+    lv_obj_set_style_radius(vol_fill_, LV_RADIUS_CIRCLE, 0);
+    vol_knob_ = ui::block(vol_hit_, theme::INK);
+    lv_obj_set_size(vol_knob_, knob_, knob_);
+    lv_obj_set_style_radius(vol_knob_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_pos(vol_knob_, 0, vol_trk_y_ + (track_h - knob_) / 2);
+    vol_w_ = vw;
+    vol_pct_ = ui::label(c.parent, Font::BODY, theme::INK);
+    lv_obj_set_width(vol_pct_, pct_w);
+    lv_obj_set_style_text_align(vol_pct_, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(vol_pct_, W - pct_w, vol_y + (row_h - body_h) / 2);
+
+    // Playlist row above the keys.
+    shown_playlists_ = 0;
+    if (row_y >= 0) {
+      const int min_w = ui::mm(16);
+      const int fit = std::max(1, (W + gap) / (min_w + gap));
+      const bool more = playlist_count > fit;
+      shown_playlists_ = more ? std::max(0, fit - 1) : playlist_count;
+      const int n = shown_playlists_ + (more ? 1 : 0);
+      if (n > 0) {
+        const int kw = (W - (n - 1) * gap) / n;
+        const int ih = ui::line_height(Font::ICON_SMALL);
+        for (int i = 0; i < n; ++i) {
+          Key k;
+          const bool is_more = more && i == n - 1;
+          k.block = ui::block(c.parent, theme::TRACK);
+          lv_obj_set_size(k.block, kw, row_h);
+          lv_obj_set_pos(k.block, i * (kw + gap), row_y);
+          ui::takes_taps(k.block);
+          k.icon = ui::label(k.block, Font::ICON_SMALL, theme::INK);
+          lv_obj_set_pos(k.icon, ui::px(6), (row_h - ih) / 2);
+          ui::set_text(k.icon, ui::icon(is_more ? ICON_PLAYLIST : shelf_->playlist[i].icon));
+          k.word = ui::label(k.block, Font::BODY, theme::INK);
+          const int wx = ui::px(10) + ih;
+          lv_obj_set_width(k.word, std::max(1, kw - wx - ui::px(4)));
+          lv_obj_set_pos(k.word, wx, (row_h - body_h) / 2);
+          ui::set_text(k.word, is_more ? plugin_->text("more") : std::string(shelf_->playlist[i].label));
+          k.x = i * (kw + gap), k.y = row_y, k.w = kw, k.h = row_h, k.shown = true;
+          if (is_more)
+            more_ = k;
+          else
+            playlist_keys_[i] = k;
+        }
+      }
+    }
+
+    // Transport row: shuffle, previous, play, next, repeat.
+    const KeyId order[5] = {SHUFFLE, PREVIOUS, PLAY, NEXT, REPEAT};
+    const int kw = (W - 4 * gap) / 5;
+    for (int i = 0; i < 5; ++i) {
+      const KeyId id = order[i];
+      keys_[id] = make_key(c.parent, id == PLAY ? theme::ACCENT : theme::TRACK, i * (kw + gap), keys_y, kw, key_h,
+                           icon_of(id), Font::ICON);
+    }
+  }
+
   // Every colour that paint() does not set, again in the screen's new look (light or dark).
   void recolor() {
     auto fill = [](lv_obj_t *block, theme::Role role) {
@@ -395,6 +726,16 @@ class ControllerTile : public tessera::Tile {
     fill(more_.block, theme::TRACK);
     ink(more_.icon, theme::INK);
     ink(more_.word, theme::INK);
+    if (mute_key_.block) ink(mute_key_.icon, theme::INK);
+    fill(seek_track_, theme::TRACK);
+    fill(seek_fill_, theme::ACCENT);
+    fill(seek_knob_, theme::INK);
+    ink(seek_elapsed_, theme::MUTED);
+    ink(seek_total_, theme::MUTED);
+    fill(vol_track_, theme::TRACK);
+    fill(vol_fill_, theme::ACCENT);
+    fill(vol_knob_, theme::INK);
+    ink(vol_pct_, theme::INK);
   }
 
   static uint32_t icon_of(KeyId k) {
@@ -404,6 +745,8 @@ class ControllerTile : public tessera::Tile {
       case VOL_DOWN: return ICON_VOLUME_DOWN;
       case VOL_UP: return ICON_VOLUME_UP;
       case SHUFFLE: return ICON_SHUFFLE;
+      case REPEAT: return ICON_REPEAT;
+      case FAVOURITE: return ICON_HEART;
       default: return ICON_PLAY;
     }
   }
@@ -457,6 +800,19 @@ class ControllerTile : public tessera::Tile {
       case SHUFFLE:
         sent = tessera::wish(p.entity, tessera::Wish::SHUFFLE, p.shuffle ? "0" : "1");
         break;
+      case REPEAT: {
+        const char *next = !strcmp(p.repeat, "off") ? "all" : (!strcmp(p.repeat, "all") ? "one" : "off");
+        sent = tessera::wish(p.entity, tessera::Wish::REPEAT, next);
+        break;
+      }
+      case FAVOURITE: {
+        char fav[ENTITY_LEN + 40] = "";
+        if (!strncmp(p.entity, "media_player.", 13) && p.entity[13])
+          std::snprintf(fav, sizeof(fav), "button.%s_favorite_current_song", p.entity + 13);
+        sent = fav[0] && tessera::action("button.press", fav);
+        if (sent) favorite_flash_until_ = (now_ ? now_ : tessera::epoch()) + 2;
+        break;
+      }
       case VOL_DOWN:
       case VOL_UP:
         if (unmutes(p)) {
@@ -562,11 +918,19 @@ class ControllerTile : public tessera::Tile {
     ui::set_tone(line_, tone, theme::MUTED);
 
     // The cover: only of the tile's own player (the app paints a plugin's place only with its own entity's cover).
-    const bool cover = art_ && media && selected_ == own_ && own_ >= 0;
-    if (cover) inset_for(*p);
-    if (art_) ui::set_picture(art_, cover ? std::string("cover:") + p->entity : std::string(""), tessera::Fit::COVER);
-    show(art_icon_, !(cover && art_shown_));
-    ui::set_text(art_icon_, ui::icon(icon));
+    if (takeover_) {
+      const bool cover = media && selected_ == own_ && own_ >= 0;
+      if (bg_) {
+        if (cover) inset_for_bg(*p);
+        ui::set_picture(bg_, cover ? std::string("cover:") + p->entity : std::string(""), tessera::Fit::COVER);
+      }
+    } else {
+      const bool cover = art_ && media && selected_ == own_ && own_ >= 0;
+      if (cover) inset_for(*p);
+      if (art_) ui::set_picture(art_, cover ? std::string("cover:") + p->entity : std::string(""), tessera::Fit::COVER);
+      show(art_icon_, !(cover && art_shown_));
+      ui::set_text(art_icon_, ui::icon(icon));
+    }
 
     // The time and its bar.
     if (time_) {
@@ -592,18 +956,77 @@ class ControllerTile : public tessera::Tile {
       }
     }
 
+    // Takeover controls: the seek bar, the volume slider and the times.
+    if (takeover_) {
+      const int32_t at = media ? elapsed(*p, now_) : -1;
+      const int32_t dur = media ? p->duration : -1;
+      const bool seekable = media && at >= 0 && dur > 0;
+      int32_t shown = seekable ? at : 0;
+      if (seek_drag_ && seek_preview_ >= 0) shown = seek_preview_;
+      if (seek_elapsed_) {
+        char a[16], b[16];
+        duration_text(seekable ? shown : -1, a, sizeof(a));
+        duration_text(seekable ? dur : -1, b, sizeof(b));
+        ui::set_text(seek_elapsed_, a);
+        ui::set_text(seek_total_, b);
+        show(seek_elapsed_, seekable);
+        show(seek_total_, seekable);
+      }
+      show(seek_track_, seekable);
+      show(seek_fill_, seekable);
+      show(seek_knob_, seekable);
+      if (seekable) {
+        const int fw = static_cast<int>(static_cast<int64_t>(seek_w_) * std::min<int32_t>(shown, dur) / dur);
+        lv_obj_set_width(seek_fill_, std::max(0, fw));
+        int kx = fw - knob_ / 2;
+        if (kx < 0) kx = 0;
+        if (kx > seek_w_ - knob_) kx = std::max(0, seek_w_ - knob_);
+        lv_obj_set_pos(seek_knob_, kx, seek_trk_y_ + (ui::mm(2) - knob_) / 2);
+      }
+      const int volume = p && p->volume >= 0 ? (vol_drag_ && vol_preview_ >= 0 ? vol_preview_ : p->volume) : -1;
+      if (vol_pct_) {
+        char v[8] = "--";
+        if (volume >= 0) std::snprintf(v, sizeof(v), "%d%%", volume);
+        ui::set_text(vol_pct_, v);
+        const bool vol_ok = p && volume >= 0;
+        show(vol_track_, vol_ok);
+        show(vol_fill_, vol_ok);
+        show(vol_knob_, vol_ok);
+        show(vol_pct_, vol_ok);
+        if (vol_ok) {
+          const int fw = (vol_w_ * volume + 50) / 100;
+          lv_obj_set_width(vol_fill_, std::max(0, fw));
+          int kx = fw - knob_ / 2;
+          if (kx < 0) kx = 0;
+          if (kx > vol_w_ - knob_) kx = std::max(0, vol_w_ - knob_);
+          lv_obj_set_pos(vol_knob_, kx, vol_trk_y_ + (ui::mm(2) - knob_) / 2);
+        }
+      }
+    }
+
     // The keys: faded where the player or the moment does not take them.
     const bool live = can_command(s) && p;
     for (int i = 0; i < KEYS; ++i) {
       Key &k = keys_[i];
       if (!k.block) continue;
       const bool on = enabled(static_cast<KeyId>(i));
-      // Play is the accent key; shuffle is one while it is on.
-      const bool accent = i == PLAY || (i == SHUFFLE && on && p->shuffle);
-      if (i == SHUFFLE) ui::set_fill(k.block, accent ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
+      // Play is the accent key; shuffle, repeat and a favourite just sent glow while on.
+      const bool repeat_on = p && p->repeat[0] && strcmp(p->repeat, "off") != 0;
+      const bool fav_flash = i == FAVOURITE && favorite_flash_until_ > (now_ ? now_ : tessera::epoch());
+      const bool accent = i == PLAY || (p && ((i == SHUFFLE && on && p->shuffle) || (i == REPEAT && on && repeat_on) ||
+                                              (i == FAVOURITE && fav_flash)));
+      if (i == SHUFFLE || i == REPEAT || i == FAVOURITE)
+        ui::set_fill(k.block, accent ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
       ui::set_color(k.icon, on ? (accent ? theme::ON_ACCENT : theme::INK) : theme::SUBTLE);
       if (i == PLAY) ui::set_text(k.icon, ui::icon(s == Status::PLAYING ? ICON_PAUSE : ICON_PLAY));
       if (i == VOL_DOWN) ui::set_text(k.icon, ui::icon(p && p->muted ? ICON_MUTED : ICON_VOLUME_DOWN));
+      if (i == REPEAT) ui::set_text(k.icon, ui::icon(p && !strcmp(p->repeat, "one") ? ICON_REPEAT_ONCE : ICON_REPEAT));
+      if (i == FAVOURITE) ui::set_text(k.icon, ui::icon(ICON_HEART));
+    }
+    if (mute_key_.block) {
+      const bool can_mute = p && can_command(s) && (p->features & F_VOLUME_MUTE);
+      ui::set_color(mute_key_.icon, can_mute ? theme::INK : theme::SUBTLE);
+      ui::set_text(mute_key_.icon, ui::icon(p && p->muted ? ICON_MUTED : ICON_VOLUME_UP));
     }
     for (int i = 0; i < shown_playlists_; ++i) ui::set_color(playlist_keys_[i].word, live ? theme::INK : theme::SUBTLE);
 
@@ -627,13 +1050,22 @@ class ControllerTile : public tessera::Tile {
   char pending_label_[LABEL_LEN] = "";
   char notice_[NAME_LEN * 2] = "";
   uint32_t notice_until_ = 0, now_ = 0, down_since_ = 0;
-  bool art_shown_ = false, too_large_ = false;
+  bool art_shown_ = false, bg_shown_ = false, too_large_ = false, takeover_ = false;
+  bool seek_drag_ = false, vol_drag_ = false;
+  int seek_preview_ = -1, vol_preview_ = -1;
+  uint32_t favorite_flash_until_ = 0;
   uint32_t track_mark_ = 0;  // the track whose cover the place shows (track_mark), 0 for none yet
   uint8_t inset_ = 0;
   int art_x_ = 0, art_y_ = 0, art_side_ = 0, bar_x_ = 0, bar_w_ = 0, fill_w_ = -1;
+  int bg_w_ = 0, bg_h_ = 0, seek_w_ = 0, vol_w_ = 0, knob_ = 0, seek_trk_y_ = 0, vol_trk_y_ = 0;
+  int row_h_ = 0, seek_y_ = 0, vol_y_ = 0, vol_x_ = 0;
   lv_obj_t *art_ground_ = nullptr, *art_ = nullptr, *art_icon_ = nullptr, *title_ = nullptr, *line_ = nullptr,
            *time_ = nullptr, *bar_ = nullptr, *fill_ = nullptr;
-  Key keys_[KEYS], selector_, more_, playlist_keys_[MAX_PLAYLISTS];
+  lv_obj_t *bg_ = nullptr, *scrim_ = nullptr, *scrim_bottom_ = nullptr;
+  lv_obj_t *seek_hit_ = nullptr, *seek_track_ = nullptr, *seek_fill_ = nullptr, *seek_knob_ = nullptr,
+           *seek_elapsed_ = nullptr, *seek_total_ = nullptr;
+  lv_obj_t *vol_hit_ = nullptr, *vol_track_ = nullptr, *vol_fill_ = nullptr, *vol_knob_ = nullptr, *vol_pct_ = nullptr;
+  Key keys_[KEYS], selector_, more_, playlist_keys_[MAX_PLAYLISTS], mute_key_;
 };
 
 // ---- the cards: a list of rows, one tap each ----
@@ -648,6 +1080,7 @@ class ListCard : public tessera::Card {
   void open(const tessera::CardContext &c) override {
     shelf_ = plugin_->shelf_for(c.tile, c.entity);
     if (!shelf_) return;
+    copy(own_, sizeof(own_), c.entity ? c.entity : "");
     const int n = kind_ == PLAYERS ? shelf_->roster.count : shelf_->playlists;
     rows_ = std::min(n, static_cast<int>(MAX_ROWS));
     const int gap = ui::px(6);
@@ -655,7 +1088,18 @@ class ListCard : public tessera::Card {
     row_h_ = rows_ ? std::max(ui::mm(7), std::min(ui::mm(12), (c.height - (rows_ - 1) * gap) / rows_)) : 0;
     while (rows_ > 1 && rows_ * row_h_ + (rows_ - 1) * gap > c.height) --rows_;
     gap_ = gap;
+    // The players card can also manage the tile's group (when its own entity is a group) and move the queue.
+    const int own_slot = kind_ == PLAYERS ? shelf_->roster.find(own_) : -1;
+    group_col_ = kind_ == PLAYERS && own_slot >= 0 && shelf_->roster.players[own_slot].is_group;
+    btn_gap_ = ui::px(8);
+    btn_ = kind_ == PLAYERS && rows_ ? std::min(row_h_ - ui::px(8), ui::mm(9)) : 0;
+    const int actions_w = btn_ > 0 ? btn_ + (group_col_ ? btn_ + btn_gap_ : 0) : 0;
+    const int right = c.width - ui::px(8);
+    group_x_ = group_col_ && btn_ > 0 ? right - btn_ : -1;
+    transfer_x_ = btn_ > 0 ? (group_col_ ? right - btn_ - btn_gap_ - btn_ : right - btn_) : -1;
+    btn_y_ = btn_ > 0 ? (row_h_ - btn_) / 2 : 0;
     const int body_h = ui::line_height(Font::BODY_LARGE), small_h = ui::line_height(Font::BODY);
+    const int small_icon_h = ui::line_height(Font::ICON_SMALL);
     for (int i = 0; i < rows_; ++i) {
       Row &r = row_[i];
       r.block = ui::block(c.parent, theme::TRACK);
@@ -663,17 +1107,31 @@ class ListCard : public tessera::Card {
       lv_obj_set_pos(r.block, 0, i * (row_h_ + gap));
       ui::takes_taps(r.block);
       r.icon = ui::label(r.block, Font::ICON_SMALL, theme::INK);
-      lv_obj_set_pos(r.icon, ui::px(10), (row_h_ - ui::line_height(Font::ICON_SMALL)) / 2);
-      const int wx = ui::px(18) + ui::line_height(Font::ICON_SMALL);
-      const int state_w = kind_ == PLAYERS ? c.width / 3 : 0;
+      lv_obj_set_pos(r.icon, ui::px(10), (row_h_ - small_icon_h) / 2);
+      const int wx = ui::px(18) + small_icon_h;
+      const int state_w = kind_ == PLAYERS ? c.width / 4 : 0;
+      const int reserved = kind_ == PLAYERS ? actions_w + state_w + ui::px(18) : ui::px(10);
       r.name = ui::label(r.block, Font::BODY_LARGE, theme::INK);
-      lv_obj_set_width(r.name, std::max(1, c.width - wx - state_w - ui::px(10)));
+      lv_obj_set_width(r.name, std::max(1, c.width - wx - reserved));
       lv_obj_set_pos(r.name, wx, (row_h_ - body_h) / 2);
       if (kind_ == PLAYERS) {
         r.state = ui::label(r.block, Font::BODY, theme::MUTED);
         lv_obj_set_width(r.state, state_w);
         lv_obj_set_style_text_align(r.state, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_pos(r.state, c.width - state_w - ui::px(10), (row_h_ - small_h) / 2);
+        lv_obj_set_pos(r.state, c.width - actions_w - state_w - ui::px(10), (row_h_ - small_h) / 2);
+        if (btn_ > 0) {
+          r.transfer_icon = ui::label(r.block, Font::ICON_SMALL, theme::INK);
+          lv_obj_set_width(r.transfer_icon, btn_);
+          lv_obj_set_style_text_align(r.transfer_icon, LV_TEXT_ALIGN_CENTER, 0);
+          lv_obj_set_pos(r.transfer_icon, transfer_x_, (row_h_ - small_icon_h) / 2);
+          ui::set_text(r.transfer_icon, ui::icon(ICON_PLAYLIST));
+          if (group_col_) {
+            r.group_icon = ui::label(r.block, Font::ICON_SMALL, theme::INK);
+            lv_obj_set_width(r.group_icon, btn_);
+            lv_obj_set_style_text_align(r.group_icon, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_set_pos(r.group_icon, group_x_, (row_h_ - small_icon_h) / 2);
+          }
+        }
       }
     }
     seen_ = 0;
@@ -687,6 +1145,11 @@ class ListCard : public tessera::Card {
     paint();
   }
 
+  bool in_button(int x, int row_top, tessera::Point p) const {
+    return btn_ > 0 && x >= 0 && p.x >= x && p.x < x + btn_ && p.y >= row_top + btn_y_ &&
+           p.y < row_top + btn_y_ + btn_;
+  }
+
   void on_tap() override {
     if (!shelf_ || !row_h_) return;
     const tessera::Point p = tessera::tap_point();
@@ -694,7 +1157,43 @@ class ListCard : public tessera::Card {
     const int i = p.y / (row_h_ + gap_);
     if (i < 0 || i >= rows_ || p.y - i * (row_h_ + gap_) > row_h_) return;
     if (kind_ == PLAYERS) {
-      const Player &pl = shelf_->roster.players[i];
+      Player &pl = shelf_->roster.players[i];
+      const int row_top = i * (row_h_ + gap_);
+      // Group membership toggle: add this player to the tile's own group player, or remove it.
+      if (group_col_ && strcmp(pl.entity, own_) != 0 && in_button(group_x_, row_top, p)) {
+        if (!reachable(pl.state)) return;
+        const bool joining = !pl.in_group;
+        bool sent;
+        if (joining) {
+          JsonDocument d;
+          JsonArray members = d["group_members"].to<JsonArray>();
+          members.add(pl.entity);
+          sent = tessera::action("media_player.join", own_, d.as<JsonVariantConst>());
+        } else {
+          sent = tessera::action("media_player.unjoin", pl.entity);
+        }
+        if (sent) {
+          pl.in_group = joining;
+          shelf_->version++;
+          paint();
+        }
+        return;
+      }
+      // Transfer the selected player's queue to this player, then make it the player the tile acts on.
+      if (in_button(transfer_x_, row_top, p) && strcmp(pl.entity, shelf_->selected) != 0) {
+        if (!reachable(pl.state)) return;
+        JsonDocument d;
+        if (shelf_->selected[0]) d["source_player"] = shelf_->selected;
+        d["auto_play"] = true;
+        if (!tessera::action("music_assistant.transfer_queue", pl.entity, d.as<JsonVariantConst>())) return;
+        copy(shelf_->choice.chosen, sizeof(shelf_->choice.chosen), pl.entity);
+        copy(shelf_->selected, sizeof(shelf_->selected), pl.entity);
+        plugin_->set_last_chosen(pl.entity);
+        shelf_->version++;
+        tessera::refresh();
+        tessera::close_card();
+        return;
+      }
       if (!reachable(pl.state)) return;   // a player that is not there is not a choice
       copy(shelf_->choice.chosen, sizeof(shelf_->choice.chosen), pl.entity);
       copy(shelf_->selected, sizeof(shelf_->selected), pl.entity);
@@ -710,7 +1209,8 @@ class ListCard : public tessera::Card {
  private:
   static constexpr int MAX_ROWS = MAX_PLAYLISTS > MAX_PLAYERS ? MAX_PLAYLISTS : MAX_PLAYERS;
   struct Row {
-    lv_obj_t *block = nullptr, *icon = nullptr, *name = nullptr, *state = nullptr;
+    lv_obj_t *block = nullptr, *icon = nullptr, *name = nullptr, *state = nullptr, *transfer_icon = nullptr,
+             *group_icon = nullptr;
   };
 
   void paint() {
@@ -732,6 +1232,18 @@ class ListCard : public tessera::Card {
       ui::set_color(r.name, chosen ? theme::ON_ACCENT : (there ? theme::INK : theme::SUBTLE));
       ui::set_text(r.state, plugin_->text(state_key(pl.state)));
       ui::set_color(r.state, chosen ? theme::ON_ACCENT : theme::MUTED);
+      if (r.transfer_icon) {
+        show(r.transfer_icon, !chosen);
+        ui::set_color(r.transfer_icon, there ? theme::INK : theme::SUBTLE);
+      }
+      if (r.group_icon) {
+        const bool self = strcmp(pl.entity, own_) == 0;
+        show(r.group_icon, !self);
+        if (!self) {
+          ui::set_text(r.group_icon, ui::icon(pl.in_group ? ICON_MINUS : ICON_PLUS));
+          ui::set_color(r.group_icon, chosen ? theme::ON_ACCENT : (pl.in_group ? theme::ACCENT : (there ? theme::INK : theme::SUBTLE)));
+        }
+      }
     }
   }
 
@@ -750,6 +1262,9 @@ class ListCard : public tessera::Card {
   MaController *plugin_;
   Kind kind_;
   Shelf *shelf_ = nullptr;
+  char own_[ENTITY_LEN] = "";
+  bool group_col_ = false;
+  int btn_ = 0, btn_gap_ = 0, btn_y_ = 0, group_x_ = -1, transfer_x_ = -1;
   Row row_[MAX_ROWS];
   int rows_ = 0, row_h_ = 0, gap_ = 0;
   uint32_t seen_ = 0;
@@ -926,6 +1441,50 @@ bool MaController::player_reachable(const char *entity) const {
     if (i >= 0 && reachable(s->roster.players[i].state)) return true;
   }
   return false;
+}
+
+void MaController::set_art_timer(int seconds, const char *button) {
+  art_after_ = seconds > 0 ? seconds : 0;
+  copy(sleep_button_, sizeof(sleep_button_), button ? button : "");
+}
+
+void MaController::on_ready() {
+  if (!last_action_) last_action_ = tessera::epoch();
+}
+
+void MaController::on_press() {
+  last_action_ = tessera::epoch();
+}
+
+void MaController::on_standby(bool dark) {
+  dark_ = dark;
+  if (!dark) last_action_ = tessera::epoch();
+}
+
+void MaController::on_interval(uint32_t) {
+  if (dark_ || art_after_ <= 0 || !sleep_button_[0]) return;
+  bool playing = false;
+  for (const Shelf *s : shelves_) {
+    if (!s) continue;
+    const int i = s->own >= 0 ? s->own : (s->selected[0] ? s->roster.find(s->selected) : -1);
+    if (i >= 0) {
+      const State st = s->roster.players[i].state;
+      if (st == State::PLAYING || st == State::BUFFERING) {
+        playing = true;
+        break;
+      }
+    }
+  }
+  if (!playing) return;
+  const uint32_t now = tessera::epoch();
+  if (!now) return;
+  if (!last_action_ || now < last_action_) {
+    last_action_ = now;
+    return;
+  }
+  if (now - last_action_ < static_cast<uint32_t>(art_after_)) return;
+  tessera::action("button.press", sleep_button_);
+  last_action_ = now;
 }
 
 void MaController::setup() {
