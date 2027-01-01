@@ -24,6 +24,8 @@ struct Shelf : tessera::InPsram {
   int play_request = -1;                          // a playlist the playlists card chose, played by the tile
 };
 
+class BrowseCard;
+
 // The plugin: an ESPHome component and a tessera::Plugin. It registers the tiles and cards in setup() and keeps each
 // controller tile's shelf.
 class MaController : public Component, public tessera::Plugin {
@@ -50,8 +52,15 @@ class MaController : public Component, public tessera::Plugin {
   void on_interval(uint32_t now_ms) override;
   void on_press() override;
   void on_standby(bool dark) override;
+  void on_message(JsonObjectConst message) override;
+
+  // The Music Assistant config entry, asked once with config_entries/get; the library calls need it.
+  const char *config_entry() const { return config_entry_; }
+  void set_config_entry(const char *id) { logic::copy(config_entry_, sizeof(config_entry_), id && *id ? id : ""); }
+  BrowseCard *browse_card_ = nullptr;  // the open library card; it clears this when it goes
 
  private:
+  char config_entry_[64] = "";
   Shelf *shelves_[MAX_SHELVES] = {};   // filled from the front, never freed: tiles and cards point to them
   bool crowded_ = false;                // a controller found no shelf free
   char last_chosen_[logic::ENTITY_LEN] = "";

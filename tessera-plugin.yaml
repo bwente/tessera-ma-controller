@@ -21,6 +21,7 @@ flash_kb: 14
 permissions:
   # Play and pause, the volume and the mute go through wish(), which sends these actions; previous, next and a
   # playlist go as actions. Nothing else, and no host on the internet.
+  ha_commands: ["config_entries/get", "call_service:music_assistant.get_library"]
   home_assistant_actions: [media_player.media_play_pause, media_player.media_previous_track,
                            media_player.media_next_track, media_player.volume_set, media_player.volume_mute,
                            media_player.shuffle_set, media_player.repeat_set, media_player.media_seek,
@@ -105,3 +106,4 @@ tiles:
 cards:
   - { id: players, name: players_card }
   - { id: playlists, name: playlists_card }
+  - { id: browse, name: browse_card }

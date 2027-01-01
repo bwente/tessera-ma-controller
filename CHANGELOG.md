@@ -10,6 +10,10 @@
   own group player (`media_player.join` / `media_player.unjoin`).
 - Idle album art: `art_after` seconds without a touch while the tile's own player is playing presses the screen's
   Sleep button (`sleep_button`) so Tessera's screensaver shows the full-screen cover. Off by default (0).
+- Library browser: the **Browse** key on the takeover layout opens a card with Music Assistant's library (lists,
+  albums, artists, tracks and radio), a favourites heart to filter the list, previous/next pages, and a tap on a row
+  plays it on the selected player. It asks Home Assistant `music_assistant.get_library` through the app and finds the
+  Music Assistant config entry once with `config_entries/get`.
 
 ## 0.1.1
 - A playlist tile without a player of its own no longer changes rooms by itself: it plays on the player a person last

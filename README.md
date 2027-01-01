@@ -30,6 +30,9 @@ Assistant app, a voice assistant, another screen) shows here too.
 8. Optional: set **Album art after** to a number of seconds (0 = off) and **Sleep button** to the screen's Sleep
    button entity, such as `button.living_room_sleep`. While the tile's own player is playing and no touch comes for
    that many seconds, the screen presses Sleep so Tessera's screensaver shows the full-screen album art.
+9. The **Browse** key (the library icon beside the favourite heart in the takeover layout) opens a browser for
+   Music Assistant's library. No extra setup or config entry id is needed: the plugin finds the Music Assistant
+   config entry itself.
 
 ## Example configuration
 
@@ -79,6 +82,12 @@ playlists, place **Music Assistant playlist** tiles.
 - **Idle album art.** With **Album art after** above 0 and a **Sleep button** chosen, the plugin presses that button
   after that many seconds without a touch on the screen while the tile's own player plays, so Tessera's standby
   screensaver shows the cover in full. Zero leaves the screen to Tessera's own Standby after setting.
+- **Library browser.** The **Browse** key opens a card with kind keys (lists, albums, artists, tracks, radio) and a
+  favourites heart at the top, a paged list of names in the middle and previous/next keys at the foot. It asks Home
+  Assistant `music_assistant.get_library` through the app, finding the Music Assistant config entry once with
+  `config_entries/get`; a page is asked in as many answers as it takes to fill the rows. A tap on a row plays its
+  URI on the selected player (`music_assistant.play_media`, `enqueue: replace`) and closes the card. It opens on
+  favourites; tap the heart to browse everything.
 - **Choosing a player.** One player: no selector. More: a selector above the title lists the available ones (tap it,
   then a player). The choice stays while the screen runs, also when the page changes. Until you choose, the tile is on
   its first player, or on the first available one while that has not been there yet since the screen started.
@@ -137,4 +146,7 @@ Tessera's own check and bench come from the plugins repository (`AGENTS.md` says
 
 ## Privacy
 
-The plugin sends nothing anywhere but your own Home Assistant, through Tessera's app.
+The plugin sends nothing anywhere but your own Home Assistant, through Tessera's app. It asks Home Assistant for the
+Music Assistant config entries (`config_entries/get`) and the library (`music_assistant.get_library`), and calls
+`music_assistant.play_media`, `music_assistant.transfer_queue`, the media player actions of the tile, and its Sleep
+button.

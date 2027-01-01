@@ -1,4 +1,5 @@
 #include "ma_controller.h"
+#include "esphome/core/hal.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -17,7 +18,8 @@ constexpr uint32_t ICON_PLAY = 0xF040A, ICON_PAUSE = 0xF03E4, ICON_NEXT = 0xF04A
                    ICON_VOLUME_UP = 0xF075D, ICON_VOLUME_DOWN = 0xF075E, ICON_MUTED = 0xF0581, ICON_SPEAKER = 0xF04C3,
                    ICON_ALERT = 0xF05D6, ICON_SHUFFLE = 0xF049F, ICON_DISCONNECTED = 0xF0319, ICON_POWER = 0xF0425,
                    ICON_MUSIC = 0xF075A, ICON_REPEAT = 0xF0456, ICON_REPEAT_ONCE = 0xF0458, ICON_HEART = 0xF02D1,
-                   ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374;
+                   ICON_PLUS = 0xF0415, ICON_MINUS = 0xF0374, ICON_BROWSE = 0xF0025,
+                   ICON_CHEVRON_LEFT = 0xF0141, ICON_CHEVRON_RIGHT = 0xF0142;
 
 // The option ids of the players beside the tile's own, in order (the manifest's options player_2 .. player_6).
 constexpr const char *EXTRA_OPTIONS[MAX_PLAYERS - 1] = {"player_2", "player_3", "player_4", "player_5", "player_6"};
@@ -222,6 +224,7 @@ class ControllerTile : public tessera::Tile {
     }
     for (int i = 0; i < KEYS; ++i)
       if (keys_[i].hit(p, s)) return press(static_cast<KeyId>(i));
+    if (browse_key_.hit(p, s)) return open("browse", "browse_title");
     for (int i = 0; i < shown_playlists_; ++i)
       if (playlist_keys_[i].hit(p, s)) return play(i);
     if (more_.hit(p, s)) return open("playlists", "playlists");
@@ -547,9 +550,10 @@ class ControllerTile : public tessera::Tile {
       lv_obj_set_style_bg_opa(scrim_bottom_, 110, 0);
     }
 
-    // Top row: player selector on the left, favourite heart on the right.
+    // Top row: player selector on the left, browse library and favourite heart on the right.
     const int fav_size = top_h;
-    const int sel_w = std::min(W - fav_size - gap, ui::mm(roster.count > 1 ? 52 : 40));
+    const int browse_x = W - 2 * fav_size - gap;
+    const int sel_w = std::min(std::max(1, W - 2 * (fav_size + gap)), ui::mm(roster.count > 1 ? 52 : 40));
     if (sel_w > 0) {
       selector_.block = ui::block(c.parent, theme::TRACK);
       lv_obj_set_size(selector_.block, sel_w, top_h);
@@ -566,6 +570,8 @@ class ControllerTile : public tessera::Tile {
       selector_.x = 0, selector_.y = 0, selector_.w = sel_w, selector_.h = top_h, selector_.shown = true;
     }
     keys_[FAVOURITE] = make_key(c.parent, theme::TRACK, W - fav_size, 0, fav_size, top_h, ICON_HEART, Font::ICON);
+    if (browse_x > 0)
+      browse_key_ = make_key(c.parent, theme::TRACK, browse_x, 0, fav_size, top_h, ICON_BROWSE, Font::ICON);
 
     // Bottom stack, anchored at the safe area's foot.
     int bottom = H;
@@ -726,6 +732,8 @@ class ControllerTile : public tessera::Tile {
     fill(more_.block, theme::TRACK);
     ink(more_.icon, theme::INK);
     ink(more_.word, theme::INK);
+    fill(browse_key_.block, theme::TRACK);
+    ink(browse_key_.icon, theme::INK);
     if (mute_key_.block) ink(mute_key_.icon, theme::INK);
     fill(seek_track_, theme::TRACK);
     fill(seek_fill_, theme::ACCENT);
@@ -1065,7 +1073,7 @@ class ControllerTile : public tessera::Tile {
   lv_obj_t *seek_hit_ = nullptr, *seek_track_ = nullptr, *seek_fill_ = nullptr, *seek_knob_ = nullptr,
            *seek_elapsed_ = nullptr, *seek_total_ = nullptr;
   lv_obj_t *vol_hit_ = nullptr, *vol_track_ = nullptr, *vol_fill_ = nullptr, *vol_knob_ = nullptr, *vol_pct_ = nullptr;
-  Key keys_[KEYS], selector_, more_, playlist_keys_[MAX_PLAYLISTS], mute_key_;
+  Key keys_[KEYS], selector_, more_, playlist_keys_[MAX_PLAYLISTS], mute_key_, browse_key_;
 };
 
 // ---- the cards: a list of rows, one tap each ----
@@ -1268,6 +1276,378 @@ class ListCard : public tessera::Card {
   Row row_[MAX_ROWS];
   int rows_ = 0, row_h_ = 0, gap_ = 0;
   uint32_t seen_ = 0;
+};
+
+// ---- the library browser: browse Music Assistant's library and its favourites, a page at a time ----
+
+struct BrowseKind {
+  const char *type;
+  const char *word;
+};
+static const BrowseKind BROWSE_KINDS[] = {
+    {"playlist", "browse_playlists"}, {"album", "browse_albums"}, {"artist", "browse_artists"},
+    {"track", "browse_tracks"},     {"radio", "browse_radio"},
+};
+
+// A card over the page: kind keys and a favourites heart at the top, a paged list of Music Assistant's library, and
+// previous/next keys at the foot. The library is asked of Home Assistant through the app
+// (music_assistant.get_library), the config entry found once with config_entries/get. A tap on a row plays it on the
+// player selected on the controller and closes the card.
+class BrowseCard : public tessera::Card {
+ public:
+  explicit BrowseCard(MaController *plugin) : plugin_(plugin) {}
+  ~BrowseCard() override {
+    if (plugin_->browse_card_ == this) plugin_->browse_card_ = nullptr;
+  }
+
+  void open(const tessera::CardContext &c) override {
+    plugin_->browse_card_ = this;
+    shelf_ = plugin_->shelf_for(c.tile, c.entity);
+    width_ = c.width;
+    gap_ = ui::px(6);
+    const int top_h = std::min(ui::mm(9), std::max(ui::mm(7), c.height / 8));
+    top_h_ = top_h;
+    chip_kw_ = (width_ - 5 * gap_) / 6;
+    for (int i = 0; i < 5; ++i) {
+      kind_key_[i] = chip(c.parent, i * (chip_kw_ + gap_), 0, chip_kw_, top_h);
+      kind_text_[i] = ui::label(kind_key_[i], Font::BODY, theme::INK);
+      lv_obj_set_width(kind_text_[i], chip_kw_);
+      lv_obj_set_style_text_align(kind_text_[i], LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(kind_text_[i], 0, (top_h - ui::line_height(Font::BODY)) / 2);
+      ui::set_text(kind_text_[i], plugin_->text(BROWSE_KINDS[i].word));
+    }
+    fav_key_ = chip(c.parent, 5 * (chip_kw_ + gap_), 0, chip_kw_, top_h);
+    fav_icon_ = ui::label(fav_key_, Font::ICON, theme::INK);
+    lv_obj_set_width(fav_icon_, chip_kw_);
+    lv_obj_set_style_text_align(fav_icon_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(fav_icon_, 0, (top_h - ui::line_height(Font::ICON)) / 2);
+    ui::set_text(fav_icon_, ui::icon(ICON_HEART));
+
+    keys_y_ = c.height - top_h;
+    rows_top_ = top_h + gap_;
+    const int rows_bottom = keys_y_ - gap_;
+    const int room = std::max(1, rows_bottom - rows_top_);
+    const int min_row = std::max(ui::mm(7), ui::line_height(Font::BODY_LARGE) + ui::px(16));
+    rows_ = std::max(1, std::min(MAX_ROWS, (room + gap_) / (min_row + gap_)));
+    row_h_ = (room - (rows_ - 1) * gap_) / rows_;
+    for (int i = 0; i < rows_; ++i) {
+      row_block_[i] = ui::block(c.parent, theme::TRACK);
+      lv_obj_set_size(row_block_[i], width_, row_h_);
+      lv_obj_set_pos(row_block_[i], 0, rows_top_ + i * (row_h_ + gap_));
+      row_name_[i] = ui::label(row_block_[i], Font::BODY_LARGE, theme::INK);
+      row_artist_[i] = ui::label(row_block_[i], Font::BODY, theme::MUTED);
+    }
+    const int nav = top_h;
+    prev_key_ = chip(c.parent, 0, keys_y_, nav, nav);
+    prev_icon_ = ui::label(prev_key_, Font::ICON, theme::INK);
+    lv_obj_set_width(prev_icon_, nav);
+    lv_obj_set_style_text_align(prev_icon_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(prev_icon_, 0, (nav - ui::line_height(Font::ICON)) / 2);
+    ui::set_text(prev_icon_, ui::icon(ICON_CHEVRON_LEFT));
+    next_key_ = chip(c.parent, width_ - nav, keys_y_, nav, nav);
+    next_icon_ = ui::label(next_key_, Font::ICON, theme::INK);
+    lv_obj_set_width(next_icon_, nav);
+    lv_obj_set_style_text_align(next_icon_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(next_icon_, 0, (nav - ui::line_height(Font::ICON)) / 2);
+    ui::set_text(next_icon_, ui::icon(ICON_CHEVRON_RIGHT));
+    page_label_ = ui::label(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_width(page_label_, std::max(1, width_ - 2 * nav - 2 * gap_));
+    lv_obj_set_style_text_align(page_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(page_label_, nav + gap_, keys_y_ + (nav - ui::line_height(Font::BODY)) / 2);
+    note_ = ui::text(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_size(note_, width_, std::max(1, 2 * ui::line_height(Font::BODY)));
+    lv_obj_set_style_text_align(note_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(note_, 0, rows_top_ + std::max(0, (room - 2 * ui::line_height(Font::BODY)) / 2));
+
+    kind_ = 0;
+    favorites_ = true;
+    offset_ = 0;
+    count_ = 0;
+    fetched_ = 0;
+    more_ = false;
+    state_ = AskState::UNSENT;
+    entry_asked_ = 0;
+    asked_ = 0;
+    paint();
+    ask();
+    paint();
+  }
+
+  void answer(JsonObjectConst m) {
+    const uint32_t re = m["re"] | 0u;
+    if (!re) return;
+    if (entry_asked_ && re == entry_asked_) {
+      entry_asked_ = 0;
+      if (m["ok"] | false) {
+        for (JsonObjectConst entry : m["result"].as<JsonArrayConst>()) {
+          const char *domain = entry["domain"] | "";
+          const char *state = entry["state"] | "";
+          if (!strcmp(domain, "music_assistant") && !strcmp(state, "loaded")) {
+            plugin_->set_config_entry(entry["entry_id"] | "");
+            break;
+          }
+        }
+      }
+      if (plugin_->config_entry()[0]) {
+        ask();
+      } else {
+        state_ = AskState::FAILED;
+      }
+      paint();
+      return;
+    }
+    if (!asked_ || re != asked_) return;
+    asked_ = 0;
+    if (!(m["ok"] | false)) {
+      give_up();
+      return paint();
+    }
+    int got = 0;
+    for (JsonObjectConst item : m["result"]["items"].as<JsonArrayConst>()) {
+      if (count_ >= rows_) break;
+      ++got;
+      ++fetched_;
+      const char *uri = item["uri"] | "";
+      if (!uri[0]) continue;
+      copy(items_[count_].name, sizeof(items_[count_].name), item["name"] | uri);
+      copy(items_[count_].uri, sizeof(items_[count_].uri), uri);
+      join_artists(item["artists"].as<JsonArrayConst>(), items_[count_].artist, sizeof(items_[count_].artist));
+      ++count_;
+    }
+    if (count_ >= rows_) {
+      more_ = true;
+      state_ = AskState::SHOWN;
+    } else if (got > 0) {
+      request();
+    } else if (count_ == 0 && offset_ > 0) {
+      offset_ = 0;
+      ask();
+    } else {
+      state_ = AskState::SHOWN;
+    }
+    paint();
+  }
+
+  void on_tick(uint32_t) override {
+    const uint32_t now = esphome::millis();
+    if (state_ == AskState::ASKING && now - asked_at_ >= ANSWER_MS) {
+      give_up();
+      paint();
+    } else if (state_ == AskState::UNSENT && now - asked_at_ >= 5000) {
+      ask();
+      paint();
+    }
+  }
+
+  void on_theme() override { paint(); }
+
+  void on_tap() override {
+    const tessera::Point p = tessera::tap_point();
+    if (p.x < 0) return;
+    // The kind keys and the favourites heart.
+    if (p.y < top_h_) {
+      const int i = p.x / (chip_kw_ + gap_);
+      if (i == 5) {
+        favorites_ = !favorites_;
+      } else if (i >= 0 && i < 5) {
+        if (i == kind_) return;
+        kind_ = i;
+      } else {
+        return;
+      }
+      offset_ = 0;
+      ask();
+      paint();
+      return;
+    }
+    // The previous and next page keys.
+    if (p.y >= keys_y_ - gap_ / 2) {
+      if (p.x < top_h_ + gap_ && offset_ > 0) {
+        offset_ = std::max(0, offset_ - rows_);
+        ask();
+      } else if (p.x >= width_ - top_h_ - gap_ && more_) {
+        offset_ += std::max(1, fetched_);
+        ask();
+      }
+      return paint();
+    }
+    // No rows: a tap retries after a failure.
+    if (count_ == 0) {
+      if (state_ == AskState::FAILED || state_ == AskState::UNSENT) {
+        ask();
+        paint();
+      }
+      return;
+    }
+    const int row = (p.y - rows_top_) / (row_h_ + gap_);
+    if (row < 0 || row >= count_) return;
+    const int row_top = rows_top_ + row * (row_h_ + gap_);
+    if (p.y < row_top || p.y >= row_top + row_h_) return;
+    const char *player = player_entity();
+    if (!player[0]) return;
+    JsonDocument d;
+    d["media_id"] = items_[row].uri;
+    d["media_type"] = BROWSE_KINDS[kind_].type;
+    d["enqueue"] = "replace";
+    if (!tessera::action("music_assistant.play_media", player, d.as<JsonVariantConst>())) return;
+    tessera::refresh();
+    tessera::close_card();
+  }
+
+ private:
+  enum class AskState : uint8_t { UNSENT, ASKING, SHOWN, FAILED };
+  static constexpr int MAX_ROWS = 8;
+  static constexpr uint32_t ANSWER_MS = 15000;
+  struct Item {
+    char name[52] = {};
+    char uri[52] = {};
+    char artist[52] = {};
+  };
+
+  static lv_obj_t *chip(lv_obj_t *parent, int x, int y, int w, int h) {
+    lv_obj_t *o = ui::block(parent, theme::TRACK);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_pos(o, x, y);
+    return o;
+  }
+
+  static void join_artists(JsonArrayConst artists, char *out, size_t size) {
+    out[0] = 0;
+    size_t used = 0;
+    for (JsonObjectConst artist : artists) {
+      const char *name = artist["name"] | "";
+      if (!name[0]) continue;
+      const size_t need = strlen(name) + (used ? 2 : 0);
+      if (used + need >= size) break;
+      used += snprintf(out + used, size - used, "%s%s", used ? ", " : "", name);
+    }
+  }
+
+  const char *player_entity() const {
+    if (!shelf_) return "";
+    if (shelf_->selected[0]) return shelf_->selected;
+    return shelf_->roster.count ? shelf_->roster.players[0].entity : "";
+  }
+
+  void ask() {
+    count_ = 0;
+    fetched_ = 0;
+    more_ = false;
+    if (!plugin_->config_entry()[0]) {
+      ask_entry();
+      return;
+    }
+    request();
+  }
+
+  void ask_entry() {
+    asked_at_ = esphome::millis();
+    JsonDocument req;
+    req["ask"] = "config_entries/get";
+    req["data"]["domain"] = "music_assistant";
+    entry_asked_ = tessera::send(plugin_, req.as<JsonObjectConst>());
+    state_ = entry_asked_ ? AskState::ASKING : AskState::UNSENT;
+  }
+
+  void request() {
+    asked_at_ = esphome::millis();
+    JsonDocument req;
+    req["ask"] = "call_service:music_assistant.get_library";
+    req["data"]["config_entry_id"] = plugin_->config_entry();
+    req["data"]["media_type"] = BROWSE_KINDS[kind_].type;
+    req["data"]["limit"] = rows_ - count_;
+    req["data"]["offset"] = offset_ + fetched_;
+    req["data"]["order_by"] = "name";
+    if (favorites_) req["data"]["favorite"] = true;
+    asked_ = tessera::send(plugin_, req.as<JsonObjectConst>());
+    state_ = asked_ ? AskState::ASKING : AskState::UNSENT;
+  }
+
+  void give_up() {
+    if (count_ > 0) {
+      more_ = true;
+      state_ = AskState::SHOWN;
+    } else {
+      state_ = AskState::FAILED;
+    }
+  }
+
+  void paint() {
+    for (int i = 0; i < 5; ++i) {
+      const bool active = i == kind_;
+      ui::set_fill(kind_key_[i], active ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
+      ui::set_color(kind_text_[i], active ? theme::ON_ACCENT : theme::INK);
+    }
+    ui::set_fill(fav_key_, favorites_ ? Tone::ACCENT : Tone::NORMAL, theme::TRACK);
+    ui::set_color(fav_icon_, favorites_ ? theme::ON_ACCENT : theme::INK);
+    const bool has_rows = count_ > 0;
+    const int pad = ui::px(12), inner = std::max(1, width_ - 2 * pad);
+    for (int i = 0; i < rows_; ++i) {
+      if (!has_rows || i >= count_) {
+        show(row_block_[i], false);
+        continue;
+      }
+      show(row_block_[i], true);
+      ui::set_fill(row_block_[i], Tone::NORMAL, theme::TRACK);
+      const Item &it = items_[i];
+      ui::set_text(row_name_[i], it.name);
+      ui::set_color(row_name_[i], theme::INK);
+      const int name_w = ui::text_width(it.name, Font::BODY_LARGE);
+      if (it.artist[0]) {
+        const int artist_w = ui::text_width(it.artist, Font::BODY);
+        const int w = std::min(name_w, std::max(inner / 2, inner - ui::px(10) - artist_w));
+        lv_obj_set_width(row_name_[i], std::max(1, w));
+        lv_obj_set_x(row_name_[i], pad);
+        lv_obj_set_y(row_name_[i], (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
+        lv_obj_set_pos(row_artist_[i], pad + w + ui::px(10), (row_h_ - ui::line_height(Font::BODY)) / 2);
+        lv_obj_set_width(row_artist_[i], std::max(1, inner - w - ui::px(10)));
+        ui::set_text(row_artist_[i], it.artist);
+        ui::set_color(row_artist_[i], theme::MUTED);
+        show(row_artist_[i], true);
+      } else {
+        lv_obj_set_width(row_name_[i], inner);
+        lv_obj_set_pos(row_name_[i], pad, (row_h_ - ui::line_height(Font::BODY_LARGE)) / 2);
+        show(row_artist_[i], false);
+      }
+    }
+    const char *note = "";
+    if (state_ == AskState::FAILED)
+      note = "browse_failed";
+    else if (!has_rows)
+      note = state_ == AskState::SHOWN ? (favorites_ ? "browse_no_favorites" : "browse_none") : "browse_waiting";
+    ui::set_text(note_, note[0] ? plugin_->text(note) : "");
+    show(note_, note[0] != 0);
+    const bool prev_ok = has_rows && offset_ > 0;
+    const bool next_ok = has_rows && more_;
+    show(prev_key_, prev_ok);
+    show(next_key_, next_ok);
+    if (has_rows) {
+      const long page = offset_ / std::max(1, rows_) + 1;
+      ui::set_text(page_label_, tessera::format(plugin_->text("browse_page"), page));
+    } else {
+      ui::set_text(page_label_, "");
+    }
+    show(page_label_, has_rows);
+    ui::set_color(page_label_, theme::MUTED);
+    ui::set_color(note_, theme::MUTED);
+    ui::set_color(prev_icon_, theme::INK);
+    ui::set_color(next_icon_, theme::INK);
+  }
+
+  MaController *plugin_;
+  Shelf *shelf_ = nullptr;
+  int kind_ = 0, offset_ = 0, count_ = 0, fetched_ = 0, rows_ = 1;
+  bool favorites_ = true, more_ = false;
+  AskState state_ = AskState::UNSENT;
+  uint32_t entry_asked_ = 0, asked_ = 0, asked_at_ = 0;
+  int width_ = 0, gap_ = 0, top_h_ = 0, chip_kw_ = 0, keys_y_ = 0, rows_top_ = 0, row_h_ = 0;
+  Item items_[MAX_ROWS];
+  lv_obj_t *kind_key_[5] = {}, *kind_text_[5] = {}, *fav_key_ = nullptr, *fav_icon_ = nullptr;
+  lv_obj_t *row_block_[MAX_ROWS] = {}, *row_name_[MAX_ROWS] = {}, *row_artist_[MAX_ROWS] = {};
+  lv_obj_t *prev_key_ = nullptr, *prev_icon_ = nullptr, *next_key_ = nullptr, *next_icon_ = nullptr;
+  lv_obj_t *page_label_ = nullptr, *note_ = nullptr;
 };
 
 // ---- the playlist tile: one tap plays one playlist ----
@@ -1487,11 +1867,16 @@ void MaController::on_interval(uint32_t) {
   last_action_ = now;
 }
 
+void MaController::on_message(JsonObjectConst message) {
+  if (browse_card_ != nullptr) browse_card_->answer(message);
+}
+
 void MaController::setup() {
   add_tile("controller", [this]() { return new ControllerTile(this); });
   add_tile("playlist", [this]() { return new PlaylistTile(this); });
   add_card("players", [this]() { return new ListCard(this, ListCard::PLAYERS); });
   add_card("playlists", [this]() { return new ListCard(this, ListCard::PLAYLISTS); });
+  add_card("browse", [this]() { return new BrowseCard(this); });
 }
 
 }  // namespace esphome::ma_controller
