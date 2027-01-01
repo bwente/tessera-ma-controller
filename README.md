@@ -4,8 +4,10 @@
 > Home Assistant: no Music Assistant token or address goes into this plugin.
 
 Control your Music Assistant players from a Tessera screen: the cover, the title, the artist and the time of what
-plays, large keys for previous, play or pause, next and the volume, a choice of speakers, and playlists that start with
-one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant, another screen) shows here too.
+plays, large keys for previous, play or pause, next and the volume, repeat, a favourite key, a choice of speakers,
+playlists that start with one tap, queue transfer and group membership. On a whole page it takes the page over: the
+cover fills the glass behind the bars, with the controls in the safe area. Whatever changes elsewhere (the Music
+Assistant app, a voice assistant, another screen) shows here too.
 
 ## Set up
 
@@ -16,7 +18,8 @@ one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant,
    To try a branch before it is merged, choose **Test a branch** in the same dialog and name it.
 3. Add the plugin to a screen. The screen builds once.
 4. In **Layout**, place the **Music Assistant player** tile from the library's Plugins group, at 3x2 or larger for
-   the full set of keys.
+   the full set of keys. As the whole page on a full-tier screen it takes the page over (the cover runs to every edge);
+   turn **Takeover** off in the tile's panel for the compact card instead.
 5. In the inspector, choose its player. When a speaker is in the list twice, one is its own integration's and the other
    is Music Assistant's: choose Music Assistant's, since only that one starts playlists. If you chose the other, a
    playlist does not start and the tile says "Not Music Assistant". Under **More players**, add up to five more to switch between.
@@ -24,6 +27,12 @@ one tap. Whatever changes elsewhere (the Music Assistant app, a voice assistant,
    from the list (below).
 7. Optional: place **Music Assistant playlist** tiles for the playlists you start most, each with a label, a URI and
    an icon, and a player of its own or none.
+8. Optional: set **Album art after** to a number of seconds (0 = off) and **Sleep button** to the screen's Sleep
+   button entity, such as `button.living_room_sleep`. While the tile's own player is playing and no touch comes for
+   that many seconds, the screen presses Sleep so Tessera's screensaver shows the full-screen album art.
+9. The **Browse** key (the library icon beside the favourite heart in the takeover layout) opens a browser for
+   Music Assistant's library. No extra setup or config entry id is needed: the plugin finds the Music Assistant
+   config entry itself.
 
 ## Example configuration
 
@@ -39,6 +48,8 @@ A controller tile with three players and four playlists, in the inspector:
 | Playlist 3 | Label `Party`, URI `library://playlist/4`, icon Party |
 | Playlist 4 | Label `Radio`, URI `library://radio/5`, icon Radio |
 | Volume step | `5` |
+| Album art after | `15` (seconds, 0 = off) |
+| Sleep button | `button.living_room_sleep` |
 
 The entities and playlist numbers are examples: use your own. To find a URI, open the item in Music Assistant and use
 its menu (Copy URI), or read it from the address bar of Music Assistant's web app. The icon is a list to pick from:
@@ -58,6 +69,25 @@ playlists, place **Music Assistant playlist** tiles.
   not support, and the volume of a player that reports none, are faded and do nothing.
 - **Playlists.** `music_assistant.play_media` on the chosen player, with the URI as `media_id`, the type read from the
   URI (`library://playlist/1` is a playlist), and `enqueue: replace`.
+- **Full-page takeover.** On a full page the tile takes the page over (plugin API 0.38): the cover fills the glass
+  behind the top bar and page buttons, with dark scrims, a player selector pill, a favourite heart, the title and
+  artist, a draggable seek bar with times (`media_player.media_seek`), a mute key and draggable volume slider
+  (`Wish::VOLUME`), the playlist row and the transport keys: shuffle, previous, play or pause, next and repeat.
+  Repeat cycles off, all and one (`Wish::REPEAT`). The cover of a track that is not the tile's own is not painted, as
+  for every plugin tile.
+- **Queue transfer and group.** In the players card, the queue key on a row moves the selected player's queue to that
+  player (`music_assistant.transfer_queue`, `auto_play: true`) and selects it. When the tile's own entity is a group
+  player (such as Music Assistant's *All Players*), each row of the card has a + / − key that adds the player to the
+  group (`media_player.join`) or removes it (`media_player.unjoin`).
+- **Idle album art.** With **Album art after** above 0 and a **Sleep button** chosen, the plugin presses that button
+  after that many seconds without a touch on the screen while the tile's own player plays, so Tessera's standby
+  screensaver shows the cover in full. Zero leaves the screen to Tessera's own Standby after setting.
+- **Library browser.** The **Browse** key opens a card with kind keys (lists, albums, artists, tracks, radio) and a
+  favourites heart at the top, a paged list of names in the middle and previous/next keys at the foot. It asks Home
+  Assistant `music_assistant.get_library` through the app, finding the Music Assistant config entry once with
+  `config_entries/get`; a page is asked in as many answers as it takes to fill the rows. A tap on a row plays its
+  URI on the selected player (`music_assistant.play_media`, `enqueue: replace`) and closes the card. It opens on
+  favourites; tap the heart to browse everything.
 - **Choosing a player.** One player: no selector. More: a selector above the title lists the available ones (tap it,
   then a player). The choice stays while the screen runs, also when the page changes. Until you choose, the tile is on
   its first player, or on the first available one while that has not been there yet since the screen started.
@@ -102,7 +132,7 @@ playlists, place **Music Assistant playlist** tiles.
   4-inch (480x480), the Waveshare 4.3-inch in portrait and the 10-inch JC8012P4A1. The tile lays itself out from its
   size, so it fills its place on each of them, small or large.
 - On a real screen: the Guition 4-inch panel, with Home Assistant and Music Assistant (playback, keys, covers and
-  playlists).
+  playlists), and the Waveshare ESP32-P4-WIFI6-Touch-LCD-4B (720x720) with the full-page takeover layout.
 
 ## Development
 
@@ -116,4 +146,7 @@ Tessera's own check and bench come from the plugins repository (`AGENTS.md` says
 
 ## Privacy
 
-The plugin sends nothing anywhere but your own Home Assistant, through Tessera's app.
+The plugin sends nothing anywhere but your own Home Assistant, through Tessera's app. It asks Home Assistant for the
+Music Assistant config entries (`config_entries/get`) and the library (`music_assistant.get_library`), and calls
+`music_assistant.play_media`, `music_assistant.transfer_queue`, the media player actions of the tile, and its Sleep
+button.

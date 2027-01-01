@@ -145,12 +145,15 @@ static void test_keys_follow_the_player() {
   Player p;
   p.state = State::IDLE;
   for (int k = 0; k < KEYS; ++k) CHECK(!key_enabled(static_cast<KeyId>(k), Status::IDLE, p));
-  p.features = F_PLAY | F_PAUSE | F_NEXT | F_PREVIOUS | F_SHUFFLE | F_VOLUME_SET | F_VOLUME_MUTE;
+  p.features = F_PLAY | F_PAUSE | F_NEXT | F_PREVIOUS | F_SHUFFLE | F_VOLUME_SET | F_VOLUME_MUTE | F_REPEAT;
   p.volume = 30;
   for (int k = 0; k < KEYS; ++k) {
+    if (k == FAVOURITE) continue;  // favouriting what plays needs a track, not just a player
     CHECK(key_enabled(static_cast<KeyId>(k), Status::IDLE, p));
     CHECK(!key_enabled(static_cast<KeyId>(k), Status::PLAYER_UNAVAILABLE, p));
   }
+  CHECK(!key_enabled(FAVOURITE, Status::IDLE, p));
+  CHECK(key_enabled(FAVOURITE, Status::PLAYING, p));
   // Off, with no volume reported: play may turn it on, the volume keys send nothing.
   p.state = State::OFF;
   p.volume = -1;

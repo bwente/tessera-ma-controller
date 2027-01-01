@@ -14,6 +14,7 @@ constexpr size_t MAX_SHELVES = 4;
 // playlists are in memory once.
 struct Shelf : tessera::InPsram {
   int tile = -1;                                  // the layout's tile index
+  int own = -1;                                   // slot of the tile's own entity (the group or player it belongs to), -1 none
   logic::Choice choice;                           // the player a person chose on that tile, or the tile took itself
   char selected[logic::ENTITY_LEN] = "";          // the player the tile acts on now
   logic::Roster roster;                           // its players, as last reported
@@ -22,6 +23,8 @@ struct Shelf : tessera::InPsram {
   uint32_t version = 0;                           // raised on every change, so an open card repaints
   int play_request = -1;                          // a playlist the playlists card chose, played by the tile
 };
+
+class BrowseCard;
 
 // The plugin: an ESPHome component and a tessera::Plugin. It registers the tiles and cards in setup() and keeps each
 // controller tile's shelf.
@@ -42,10 +45,29 @@ class MaController : public Component, public tessera::Plugin {
   // Whether a controller's player is there, as last reported.
   bool player_reachable(const char *entity) const;
 
+  // The album-art idle timer (option art_after): while the tile's own player plays and no touch has come for this
+  // many seconds, press the screen's Sleep button so Tessera's screensaver shows the cover in full.
+  void set_art_timer(int seconds, const char *button);
+  void on_ready() override;
+  void on_interval(uint32_t now_ms) override;
+  void on_press() override;
+  void on_standby(bool dark) override;
+  void on_message(JsonObjectConst message) override;
+
+  // The Music Assistant config entry, asked once with config_entries/get; the library calls need it.
+  const char *config_entry() const { return config_entry_; }
+  void set_config_entry(const char *id) { logic::copy(config_entry_, sizeof(config_entry_), id && *id ? id : ""); }
+  BrowseCard *browse_card_ = nullptr;  // the open library card; it clears this when it goes
+
  private:
+  char config_entry_[64] = "";
   Shelf *shelves_[MAX_SHELVES] = {};   // filled from the front, never freed: tiles and cards point to them
   bool crowded_ = false;                // a controller found no shelf free
   char last_chosen_[logic::ENTITY_LEN] = "";
+  int art_after_ = 0;                   // seconds without a touch before sleeping; 0 off
+  char sleep_button_[logic::ENTITY_LEN] = "";
+  uint32_t last_action_ = 0;            // epoch of last touch/wake
+  bool dark_ = false;
 };
 
 }  // namespace esphome::ma_controller
